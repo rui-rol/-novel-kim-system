@@ -13,6 +13,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+/**
+ * 用户业务服务：负责注册、登录、查询当前用户信息。
+ */
 @Service
 @RequiredArgsConstructor
 public class UserService {
@@ -21,6 +24,9 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
 
+    /**
+     * 注册：校验用户名唯一后，使用 BCrypt 存储密码。
+     */
     public void register(RegisterRequest request) {
         SysUser existing = sysUserMapper.selectOne(
                 new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, request.getUsername()));
@@ -34,6 +40,9 @@ public class UserService {
         sysUserMapper.insert(user);
     }
 
+    /**
+     * 登录：用户名+密码校验通过后签发 JWT。
+     */
     public LoginResponse login(LoginRequest request) {
         SysUser user = sysUserMapper.selectOne(
                 new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, request.getUsername()));
@@ -43,6 +52,9 @@ public class UserService {
         return new LoginResponse(jwtUtil.createToken(user.getId(), user.getUsername()));
     }
 
+    /**
+     * 查询当前登录用户的基础信息。
+     */
     public UserInfoVO info(Long userId) {
         SysUser user = sysUserMapper.selectById(userId);
         if (user == null) {

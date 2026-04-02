@@ -12,6 +12,9 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 构思接口：生成、保存、历史、详情。
+ */
 @RestController
 @RequestMapping("/api/conceive")
 @RequiredArgsConstructor

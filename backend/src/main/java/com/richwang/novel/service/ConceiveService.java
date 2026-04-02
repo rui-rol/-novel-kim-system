@@ -18,6 +18,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 构思服务：负责一键生成、保存、历史查询、详情查询与权限校验。
+ */
 @Service
 @RequiredArgsConstructor
 public class ConceiveService {
@@ -27,6 +30,9 @@ public class ConceiveService {
     private final RedisSupportService redisSupportService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 一键生成构思：限流 -> 组装 Prompt -> 调用 Kimi -> 落库。
+     */
     public Map<String, Object> generate(Long userId, ConceiveGenerateRequest request, int maxDailyCalls) {
         long count = redisSupportService.increaseDailyCount("kim:daily", userId);
         if (count > maxDailyCalls) {
@@ -62,6 +68,9 @@ public class ConceiveService {
         return data;
     }
 
+    /**
+     * 手动保存用户编辑后的构思 JSON。
+     */
     public void saveResult(Long userId, Long id, Object aiResult) {
         NovelConceive conceive = checkOwner(userId, id);
         try {
@@ -104,6 +113,9 @@ public class ConceiveService {
         return vo;
     }
 
+    /**
+     * 核心安全校验：检查构思是否存在且属于当前用户。
+     */
     public NovelConceive checkOwner(Long userId, Long conceiveId) {
         NovelConceive conceive = conceiveMapper.selectById(conceiveId);
         if (conceive == null) {

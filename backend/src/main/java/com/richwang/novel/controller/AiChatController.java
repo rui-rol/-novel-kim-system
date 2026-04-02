@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * 微调对话接口：发送消息、查记录、确认同步。
+ */
 @RestController
 @RequestMapping("/api/ai/chat")
 @RequiredArgsConstructor

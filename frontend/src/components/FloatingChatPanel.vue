@@ -21,6 +21,7 @@ let offsetX = 0
 let offsetY = 0
 let latestPatch = null
 
+// 面板拖拽逻辑：按住标题栏可移动悬浮窗。
 const startDrag = (e) => {
   dragging = true
   offsetX = e.clientX - x.value
@@ -55,6 +56,7 @@ const send = async () => {
   }
 }
 
+// 将模型返回 patch 合并到当前构思结果，避免覆盖未改动模块。
 const deepMerge = (target, patch) => {
   if (Array.isArray(patch)) return patch
   if (patch && typeof patch === 'object') {

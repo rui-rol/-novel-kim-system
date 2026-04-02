@@ -17,6 +17,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 对话微调服务：处理聊天、补丁同步、会话记录。
+ */
 @Service
 @RequiredArgsConstructor
 public class ChatService {
@@ -28,6 +31,9 @@ public class ChatService {
     private final RedisSupportService redisSupportService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 发送微调指令：带上下文调用模型，返回回复与 patch。
+     */
     public ChatSendResponse send(Long userId, Long conceiveId, String message, int maxDailyCalls) {
         long count = redisSupportService.increaseDailyCount("kim:daily", userId);
         if (count > maxDailyCalls) {
@@ -93,6 +99,9 @@ public class ChatService {
                         .orderByAsc(AiChatRecord::getCreateTime));
     }
 
+    /**
+     * 用户点击“确认同步”后，将合并结果落库并提升版本号。
+     */
     public void sync(Long userId, Long conceiveId, Object aiResult) {
         NovelConceive conceive = conceiveService.checkOwner(userId, conceiveId);
         try {

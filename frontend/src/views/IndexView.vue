@@ -7,6 +7,7 @@ import { conceiveGenerateApi } from '../api/conceive'
 const router = useRouter()
 const loading = ref(false)
 
+// 预置可选项：支持下拉直选，也支持用户自由输入。
 const themeOptions = [
   '赛博悬疑', '都市异能', '仙侠成长', '末日求生', '无限流',
   '历史权谋', '校园青春', '克苏鲁惊悚', '轻喜恋爱', '现实主义'

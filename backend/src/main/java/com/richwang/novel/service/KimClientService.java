@@ -16,6 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Kimi 客户端封装：统一处理请求、重试、超时与兜底返回。
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -40,6 +43,9 @@ public class KimClientService {
 
     public record ChatMessage(String role, String content) {}
 
+    /**
+     * 统一聊天入口：支持指定温度、是否强制 JSON。
+     */
     public String chat(List<ChatMessage> messages, Double temperature, boolean requireJson) {
         if (apiKey == null || apiKey.isBlank()) {
             return mockResponse(messages, requireJson);
@@ -100,17 +106,26 @@ public class KimClientService {
         if (!requireJson) {
             return "【模拟Kimi】已根据你的输入生成建议：" + userMsg;
         }
-        return """
-                {
-                  "assistantReply":"已完成微调建议，请确认同步。",
-                  "outline":["序章：异变前夜","第一幕：能力觉醒","第二幕：组织冲突","第三幕：真相揭晓"],
-                  "world":"近未来海港城，企业与地下组织并存。",
-                  "characters":[{"name":"林彻","goal":"查清父亲失踪真相"},{"name":"苏璃","goal":"守护城市能源核心"}],
-                  "relations":[{"source":"林彻","target":"苏璃","label":"合作与试探"}],
-                  "map":[{"region":"旧港区","feature":"黑市与情报点"},{"region":"中枢塔","feature":"能源核心"}],
-                  "inspirations":["双线叙事","科技伦理冲突"],
-                  "generatedAt":""" + LocalDateTime.now() + """
-                }
-                """;
+        try {
+            // 这里用对象序列化保证 JSON 永远合法，避免 MySQL JSON 字段写入失败。
+            return objectMapper.writeValueAsString(Map.of(
+                    "assistantReply", "已完成微调建议，请确认同步。",
+                    "outline", List.of("序章：异变前夜", "第一幕：能力觉醒", "第二幕：组织冲突", "第三幕：真相揭晓"),
+                    "world", "近未来海港城，企业与地下组织并存。",
+                    "characters", List.of(
+                            Map.of("name", "林彻", "goal", "查清父亲失踪真相"),
+                            Map.of("name", "苏璃", "goal", "守护城市能源核心")
+                    ),
+                    "relations", List.of(Map.of("source", "林彻", "target", "苏璃", "label", "合作与试探")),
+                    "map", List.of(
+                            Map.of("region", "旧港区", "feature", "黑市与情报点"),
+                            Map.of("region", "中枢塔", "feature", "能源核心")
+                    ),
+                    "inspirations", List.of("双线叙事", "科技伦理冲突"),
+                    "generatedAt", LocalDateTime.now().toString()
+            ));
+        } catch (Exception e) {
+            return "{\"assistantReply\":\"模型暂时不可用，请稍后重试\"}";
+        }
     }
 }

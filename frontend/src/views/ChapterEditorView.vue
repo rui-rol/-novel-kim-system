@@ -33,6 +33,7 @@ const save = async () => {
   router.push(`/chapter/list/${cid}`)
 }
 
+// AI 续写：在当前内容末尾追加生成文本。
 const aiContinue = async () => {
   aiLoading.value = true
   try {
@@ -44,6 +45,7 @@ const aiContinue = async () => {
   }
 }
 
+// AI 润色：保持剧情不变，优化表达风格。
 const aiPolish = async () => {
   aiLoading.value = true
   try {

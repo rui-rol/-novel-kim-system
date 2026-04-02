@@ -19,6 +19,9 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.Arrays;
 import java.util.List;
 
+/**
+ * 安全配置：放行登录/注册，其他接口统一 JWT 鉴权。
+ */
 @Configuration
 @RequiredArgsConstructor
 public class SecurityConfig {

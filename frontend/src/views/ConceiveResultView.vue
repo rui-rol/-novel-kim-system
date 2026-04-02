@@ -30,6 +30,7 @@ const outlineText = computed({
   set: (v) => { aiResult.value.outline = v.split('\n').map(s => s.trim()).filter(Boolean) }
 })
 
+// 加载构思详情并把后端 JSON 规范化成前端可编辑结构。
 const load = async () => {
   loading.value = true
   try {
@@ -42,6 +43,7 @@ const load = async () => {
   }
 }
 
+// 兼容后端返回 string/object 两种格式，统一字段兜底。
 const normalizeResult = (source) => {
   let obj = source
   if (typeof source === 'string') {

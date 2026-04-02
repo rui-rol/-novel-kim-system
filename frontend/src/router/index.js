@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../store/auth'
 
+// 页面路由表：覆盖登录、构思、历史、章节编辑等页面。
 const routes = [
   { path: '/', redirect: '/index' },
   { path: '/login', component: () => import('../views/LoginView.vue') },
@@ -18,6 +19,7 @@ const router = createRouter({
   routes
 })
 
+// 全局前置守卫：未登录用户只允许访问登录/注册页。
 router.beforeEach((to, from, next) => {
   const auth = useAuthStore()
   if (to.path !== '/login' && to.path !== '/register' && !auth.token) {

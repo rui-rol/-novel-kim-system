@@ -10,6 +10,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+/**
+ * 写作辅助接口：续写、润色。
+ */
 @RestController
 @RequestMapping("/api/ai/write")
 @RequiredArgsConstructor

@@ -11,6 +11,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * 章节接口：保存章节、查询章节列表。
+ */
 @RestController
 @RequestMapping("/api/chapter")
 @RequiredArgsConstructor

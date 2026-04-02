@@ -11,6 +11,9 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+/**
+ * 用户接口：注册、登录、个人信息。
+ */
 @RestController
 @RequestMapping("/api/user")
 @RequiredArgsConstructor
