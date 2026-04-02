@@ -49,9 +49,15 @@ const normalizeResult = (source) => {
   if (typeof source === 'string') {
     try { obj = JSON.parse(source) } catch { obj = { raw: source } }
   }
+
+  const assistantReply = obj.assistantReply || obj.fieldReply || obj.reply || ''
+  const outline = Array.isArray(obj.outline)
+    ? obj.outline
+    : (typeof obj.outline === 'string' ? obj.outline.split('\n').map(s => s.trim()).filter(Boolean) : [])
+
   return {
-    assistantReply: obj.assistantReply || '',
-    outline: Array.isArray(obj.outline) ? obj.outline : [],
+    assistantReply,
+    outline,
     world: obj.world || '',
     characters: Array.isArray(obj.characters) ? obj.characters : [],
     relations: Array.isArray(obj.relations) ? obj.relations : [],
@@ -88,6 +94,14 @@ onMounted(load)
           </div>
         </div>
       </template>
+
+      <el-alert
+        v-if="aiResult.assistantReply"
+        :title="aiResult.assistantReply"
+        type="info"
+        :closable="false"
+        style="margin-bottom: 12px"
+      />
 
       <el-tabs v-model="activeTab">
         <el-tab-pane label="大纲" name="outline">
