@@ -11,11 +11,8 @@
 
 ```bash
 cd backend
-# 复制配置
+# 复制并修改 .env（项目已支持自动读取 .env）
 cp .env.example .env   # Windows 可手动复制
-# 建议先用 h2 本地模式
-set SPRING_PROFILES_ACTIVE=h2
-set KIM_API_KEY=你的key
 mvn spring-boot:run
 ```
 
