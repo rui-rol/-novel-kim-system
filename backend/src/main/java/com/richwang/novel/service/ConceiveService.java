@@ -42,7 +42,19 @@ public class ConceiveService {
 
         String prompt = """
                 你是小说策划助手。请根据输入生成小说构思，必须严格返回JSON对象，字段包含：
-                assistantReply, outline(array), world(string), characters(array{name,goal}), relations(array{source,target,label}), map(array{region,feature}), inspirations(array)
+                assistantReply,
+                outline(array),
+                world(string),
+                characters(array{name,goal}),
+                relations(array{source,target,label}),
+                map(array{id,name,x,y,type,faction,danger,description,links}),
+                inspirations(array)
+
+                map字段约束：
+                - x范围建议 80~920，y范围建议 80~460（用于前端可视化坐标）
+                - links 为当前节点连接的其他节点 id 数组
+                - type 参考值：capital/city/fortress/wild/ruin/port
+
                 输入：题材=%s；梗概=%s；风格=%s；结局=%s
                 """.formatted(request.getTheme(), request.getContent(), request.getStyle(), request.getEndingType());
 
@@ -185,11 +197,43 @@ public class ConceiveService {
         }
         result.put("relations", relations);
 
-        List<Map<String, Object>> mapList = toObjectList(raw.get("map"));
+        List<Map<String, Object>> mapList = normalizeMapNodes(toObjectList(raw.get("map")));
         if (mapList.isEmpty()) {
             mapList = List.of(
-                    Map.of("region", "主舞台", "feature", "剧情核心冲突发生地"),
-                    Map.of("region", "隐秘区域", "feature", "关键线索与反转来源"));
+                    new LinkedHashMap<>(Map.of(
+                            "id", "capital",
+                            "name", "主城",
+                            "x", 500,
+                            "y", 220,
+                            "type", "capital",
+                            "faction", "中立",
+                            "danger", "中",
+                            "description", "剧情核心冲突发生地",
+                            "links", List.of("frontier", "ruin")
+                    )),
+                    new LinkedHashMap<>(Map.of(
+                            "id", "frontier",
+                            "name", "边境要塞",
+                            "x", 260,
+                            "y", 340,
+                            "type", "fortress",
+                            "faction", "守备军",
+                            "danger", "高",
+                            "description", "主角首次卷入冲突的前线区域",
+                            "links", List.of("capital")
+                    )),
+                    new LinkedHashMap<>(Map.of(
+                            "id", "ruin",
+                            "name", "遗迹禁区",
+                            "x", 760,
+                            "y", 170,
+                            "type", "ruin",
+                            "faction", "未知",
+                            "danger", "高",
+                            "description", "关键线索与反转来源",
+                            "links", List.of("capital")
+                    ))
+            );
         }
         result.put("map", mapList);
 
@@ -245,6 +289,61 @@ public class ConceiveService {
             }
         }
         return out;
+    }
+
+    /**
+     * 归一化地图节点，兼容老字段（region/feature）与新字段（name/description/x/y/links）。
+     */
+    private List<Map<String, Object>> normalizeMapNodes(List<Map<String, Object>> source) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (int i = 0; i < source.size(); i++) {
+            Map<String, Object> item = source.get(i);
+            String id = firstNonBlank(asText(item.get("id")), "node-" + (i + 1));
+            String name = firstNonBlank(asText(item.get("name")), asText(item.get("region")), "区域" + (i + 1));
+            String description = firstNonBlank(asText(item.get("description")), asText(item.get("feature")), "暂无描述");
+
+            int x = parseIntOrDefault(item.get("x"), 140 + (i % 5) * 180);
+            int y = parseIntOrDefault(item.get("y"), 110 + (i / 5) * 130);
+            x = Math.max(80, Math.min(920, x));
+            y = Math.max(80, Math.min(460, y));
+
+            int level = parseIntOrDefault(item.get("level"), 2);
+            level = Math.max(1, Math.min(5, level));
+
+            String type = firstNonBlank(asText(item.get("type")), "city");
+            String faction = firstNonBlank(asText(item.get("faction")), "中立");
+            String danger = firstNonBlank(asText(item.get("danger")), "中");
+
+            List<String> links = toStringList(item.get("links"));
+            if (links.isEmpty()) {
+                links = toStringList(item.get("connections"));
+            }
+
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            normalized.put("id", id);
+            normalized.put("name", name);
+            normalized.put("x", x);
+            normalized.put("y", y);
+            normalized.put("type", type);
+            normalized.put("faction", faction);
+            normalized.put("danger", danger);
+            normalized.put("level", level);
+            normalized.put("description", description);
+            normalized.put("links", links);
+            result.add(normalized);
+        }
+        return result;
+    }
+
+    private int parseIntOrDefault(Object value, int defaultValue) {
+        if (value == null) {
+            return defaultValue;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception ignored) {
+            return defaultValue;
+        }
     }
 
     public Object parseOrRaw(String json) {
