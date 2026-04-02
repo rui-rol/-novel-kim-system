@@ -22,8 +22,10 @@ public class ConceiveController {
 
     private final ConceiveService conceiveService;
 
+    // KIM调用次数限制
     @Value("${kim.max-daily-calls:200}")
     private int maxDailyCalls;
+
 
     @PostMapping("/generate")
     public ApiResponse<Map<String, Object>> generate(@Valid @RequestBody ConceiveGenerateRequest request) {

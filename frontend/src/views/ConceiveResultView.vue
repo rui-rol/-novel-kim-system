@@ -38,6 +38,10 @@ const load = async () => {
     meta.value = data
     version.value = data.updateVersion || 1
     aiResult.value = normalizeResult(data.aiResultJson)
+  } catch (e) {
+    // 常见原因：直接访问了不属于当前账号的构思ID（403）或记录不存在（404）
+    ElMessage.warning('该构思无法访问，可能不属于当前账号或已被删除，已为你跳转到历史列表')
+    router.push('/conceive/history')
   } finally {
     loading.value = false
   }
