@@ -61,4 +61,4 @@ CREATE TABLE ai_chat_record (
   CONSTRAINT fk_chat_conceive FOREIGN KEY (conceive_id) REFERENCES novel_conceive(id)
 );
 
-INSERT INTO sys_user (username, password, nickname) VALUES ('demo', '$2a$10$1D54gQVA0Vf3Mm6QhN9Pdude27QqwSxkiQjE8fM8u8h5xY2M6CCf.', '演示用户');
+INSERT INTO sys_user (username, password, nickname) VALUES ('demo', '$2a$10$nWC3azZoHDf5.nh/xlXX8OJbE.zfBIu3XA4uaCAt3JFOxVXj5EmX2', '演示用户');
