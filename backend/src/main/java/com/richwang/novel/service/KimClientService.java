@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,7 +22,12 @@ import java.util.Map;
 public class KimClientService {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final OkHttpClient httpClient = new OkHttpClient();
+    private final OkHttpClient httpClient = new OkHttpClient.Builder()
+            .connectTimeout(Duration.ofSeconds(20))
+            .readTimeout(Duration.ofSeconds(120))
+            .writeTimeout(Duration.ofSeconds(30))
+            .callTimeout(Duration.ofSeconds(150))
+            .build();
 
     @Value("${kim.base-url}")
     private String baseUrl;
@@ -50,7 +56,7 @@ public class KimClientService {
             try {
                 return doCall(messages, temperature, requireJson);
             } catch (Exception ex) {
-                log.error("Kimi调用二次失败，启用兜底文案", ex);
+                log.error("Kimi调用二次失败，启用兜底文案: {}", ex.getMessage());
                 return mockResponse(messages, requireJson);
             }
         }
