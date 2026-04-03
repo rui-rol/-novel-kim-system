@@ -9,6 +9,10 @@ const MAP_MIN_X = 40
 const MAP_MAX_X = 960
 const MAP_MIN_Y = 40
 const MAP_MAX_Y = 480
+const LABEL_DX_MIN = -220
+const LABEL_DX_MAX = 220
+const LABEL_DY_MIN = -140
+const LABEL_DY_MAX = 140
 
 const mapSvgRef = ref(null)
 const zoom = ref(1)
@@ -19,17 +23,38 @@ const showGrid = ref(true)
 const showLabels = ref(true)
 const editMode = ref(false)
 const nudgeStep = ref(5)
+
 const draggingNodeId = ref('')
+const draggingLabelId = ref('')
 const dragOffsetX = ref(0)
 const dragOffsetY = ref(0)
 
-const typeColorMap = {
-  capital: '#f97316',
-  city: '#0ea5e9',
-  fortress: '#ef4444',
-  wild: '#22c55e',
-  ruin: '#a855f7',
-  port: '#14b8a6'
+const typeMeta = {
+  capital: { color: '#f97316', label: '都城' },
+  city: { color: '#0ea5e9', label: '城市' },
+  fortress: { color: '#ef4444', label: '要塞' },
+  wild: { color: '#22c55e', label: '荒野' },
+  ruin: { color: '#a855f7', label: '遗迹' },
+  port: { color: '#14b8a6', label: '港口' }
+}
+
+const typeAlias = {
+  都城: 'capital',
+  主城: 'capital',
+  首都: 'capital',
+  城市: 'city',
+  城镇: 'city',
+  要塞: 'fortress',
+  堡垒: 'fortress',
+  防线: 'fortress',
+  荒野: 'wild',
+  野地: 'wild',
+  野区: 'wild',
+  遗迹: 'ruin',
+  废墟: 'ruin',
+  禁区: 'ruin',
+  港口: 'port',
+  港湾: 'port'
 }
 
 const dangerTagType = {
@@ -38,7 +63,26 @@ const dangerTagType = {
   高: 'danger'
 }
 
+const legendEntries = computed(() => Object.entries(typeMeta))
+
 const getNodeId = (item, index) => item?.id || `node-${index + 1}`
+
+const clampX = (x) => Math.max(MAP_MIN_X, Math.min(MAP_MAX_X, Number(x)))
+const clampY = (y) => Math.max(MAP_MIN_Y, Math.min(MAP_MAX_Y, Number(y)))
+const clampLabelDx = (dx) => Math.max(LABEL_DX_MIN, Math.min(LABEL_DX_MAX, Number(dx)))
+const clampLabelDy = (dy) => Math.max(LABEL_DY_MIN, Math.min(LABEL_DY_MAX, Number(dy)))
+const to1 = (v) => Number(Number(v).toFixed(1))
+
+const nodeRadius = (node) => 10 + node.level * 2
+const defaultLabelDx = (node) => nodeRadius(node) + 8
+const defaultLabelDy = () => 4
+
+function normalizeType(typeValue) {
+  const key = String(typeValue || '').trim().toLowerCase()
+  if (typeMeta[key]) return key
+  if (typeAlias[typeValue]) return typeAlias[typeValue]
+  return 'city'
+}
 
 const normalizedNodes = computed(() => {
   return (props.mapList || []).map((item, index) => {
@@ -48,11 +92,21 @@ const normalizedNodes = computed(() => {
     const x = Number.isFinite(Number(item.x)) ? Number(item.x) : (140 + (index % 5) * 180)
     const y = Number.isFinite(Number(item.y)) ? Number(item.y) : (110 + Math.floor(index / 5) * 130)
     const level = Number.isFinite(Number(item.level)) ? Math.min(5, Math.max(1, Number(item.level))) : 2
-    const type = item.type || 'city'
+    const type = normalizeType(item.type)
     const faction = item.faction || '中立'
     const danger = item.danger || '中'
     const links = Array.isArray(item.links) ? item.links : []
-    return { id, name, description, x, y, level, type, faction, danger, links, rawIndex: index }
+
+    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, rawIndex: index }
+    const labelDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : defaultLabelDx(baseNode)
+    const labelDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : defaultLabelDy(baseNode)
+
+    return {
+      ...baseNode,
+      labelDx,
+      labelDy,
+      typeLabel: typeMeta[type]?.label || '城市'
+    }
   })
 })
 
@@ -86,7 +140,7 @@ const terrainBlobs = computed(() => {
     x: node.x,
     y: node.y,
     r: 84 + node.level * 18,
-    color: typeColorMap[node.type] || '#64748b'
+    color: typeMeta[node.type]?.color || '#64748b'
   }))
 })
 
@@ -127,10 +181,38 @@ const selectedY = computed({
   }
 })
 
+const selectedLabelDx = computed({
+  get: () => selectedNode.value ? Number(selectedNode.value.labelDx) : 0,
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateLabelOffset(selectedNode.value.id, v, selectedNode.value.labelDy)
+  }
+})
+
+const selectedLabelDy = computed({
+  get: () => selectedNode.value ? Number(selectedNode.value.labelDy) : 0,
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateLabelOffset(selectedNode.value.id, selectedNode.value.labelDx, v)
+  }
+})
+
 const scaleDistance = computed(() => {
   const base = Math.round((180 / zoom.value) / 10) * 10
   return Math.max(20, base)
 })
+
+const viewBox = computed(() => {
+  const baseWidth = 1000
+  const baseHeight = 520
+  const width = baseWidth / zoom.value
+  const height = baseHeight / zoom.value
+  const x = (baseWidth - width) / 2
+  const y = (baseHeight - height) / 2
+  return `${x} ${y} ${width} ${height}`
+})
+
+const nodeColor = (node) => typeMeta[node.type]?.color || '#3b82f6'
 
 const selectNode = (id) => {
   selectedId.value = id
@@ -150,23 +232,6 @@ const zoomIn = () => { zoom.value = Math.min(2.4, Number((zoom.value + 0.2).toFi
 const zoomOut = () => { zoom.value = Math.max(0.8, Number((zoom.value - 0.2).toFixed(1))) }
 const resetZoom = () => { zoom.value = 1 }
 
-const viewBox = computed(() => {
-  const baseWidth = 1000
-  const baseHeight = 520
-  const width = baseWidth / zoom.value
-  const height = baseHeight / zoom.value
-  const x = (baseWidth - width) / 2
-  const y = (baseHeight - height) / 2
-  return `${x} ${y} ${width} ${height}`
-})
-
-const nodeColor = (node) => typeColorMap[node.type] || '#3b82f6'
-const nodeRadius = (node) => 10 + node.level * 2
-
-const clampX = (x) => Math.max(MAP_MIN_X, Math.min(MAP_MAX_X, Number(x)))
-const clampY = (y) => Math.max(MAP_MIN_Y, Math.min(MAP_MAX_Y, Number(y)))
-const to1 = (v) => Number(Number(v).toFixed(1))
-
 function updateNodePosition(nodeId, nextX, nextY) {
   if (!Array.isArray(props.mapList)) return
   const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
@@ -174,6 +239,15 @@ function updateNodePosition(nodeId, nextX, nextY) {
   const item = props.mapList[index]
   item.x = to1(clampX(nextX))
   item.y = to1(clampY(nextY))
+}
+
+function updateLabelOffset(nodeId, nextDx, nextDy) {
+  if (!Array.isArray(props.mapList)) return
+  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
+  if (index < 0) return
+  const item = props.mapList[index]
+  item.labelDx = to1(clampLabelDx(nextDx))
+  item.labelDy = to1(clampLabelDy(nextDy))
 }
 
 function toSvgPoint(e) {
@@ -192,24 +266,53 @@ function startNodeDrag(node, e) {
   const p = toSvgPoint(e)
   if (!p) return
   draggingNodeId.value = node.id
+  draggingLabelId.value = ''
   selectNode(node.id)
   dragOffsetX.value = p.x - node.x
   dragOffsetY.value = p.y - node.y
-  window.addEventListener('mousemove', onNodeDragMove)
-  window.addEventListener('mouseup', stopNodeDrag)
+  window.addEventListener('mousemove', onDragMove)
+  window.addEventListener('mouseup', stopDrag)
 }
 
-function onNodeDragMove(e) {
-  if (!draggingNodeId.value) return
+function startLabelDrag(node, e) {
+  if (!editMode.value) return
+  e.stopPropagation()
   const p = toSvgPoint(e)
   if (!p) return
-  updateNodePosition(draggingNodeId.value, p.x - dragOffsetX.value, p.y - dragOffsetY.value)
+  draggingLabelId.value = node.id
+  draggingNodeId.value = ''
+  selectNode(node.id)
+  dragOffsetX.value = p.x - (node.x + node.labelDx)
+  dragOffsetY.value = p.y - (node.y + node.labelDy)
+  window.addEventListener('mousemove', onDragMove)
+  window.addEventListener('mouseup', stopDrag)
 }
 
-function stopNodeDrag() {
+function onDragMove(e) {
+  const p = toSvgPoint(e)
+  if (!p) return
+
+  if (draggingNodeId.value) {
+    updateNodePosition(draggingNodeId.value, p.x - dragOffsetX.value, p.y - dragOffsetY.value)
+    return
+  }
+
+  if (draggingLabelId.value) {
+    const node = nodeMap.value.get(draggingLabelId.value)
+    if (!node) return
+    updateLabelOffset(
+      draggingLabelId.value,
+      p.x - dragOffsetX.value - node.x,
+      p.y - dragOffsetY.value - node.y
+    )
+  }
+}
+
+function stopDrag() {
   draggingNodeId.value = ''
-  window.removeEventListener('mousemove', onNodeDragMove)
-  window.removeEventListener('mouseup', stopNodeDrag)
+  draggingLabelId.value = ''
+  window.removeEventListener('mousemove', onDragMove)
+  window.removeEventListener('mouseup', stopDrag)
 }
 
 function nudgeNode(dx, dy) {
@@ -221,6 +324,24 @@ function nudgeNode(dx, dy) {
   )
 }
 
+function nudgeLabel(dx, dy) {
+  if (!selectedNode.value) return
+  updateLabelOffset(
+    selectedNode.value.id,
+    selectedNode.value.labelDx + dx * nudgeStep.value,
+    selectedNode.value.labelDy + dy * nudgeStep.value
+  )
+}
+
+function resetLabelOffset() {
+  if (!selectedNode.value) return
+  updateLabelOffset(
+    selectedNode.value.id,
+    defaultLabelDx(selectedNode.value),
+    defaultLabelDy(selectedNode.value)
+  )
+}
+
 function formatAxis(v) {
   const rounded = Math.round(v * 10) / 10
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1)
@@ -228,12 +349,12 @@ function formatAxis(v) {
 
 function formatLon(x) {
   const val = (Number(x) - 500) / 4
-  return `${val >= 0 ? 'E' : 'W'}${formatAxis(Math.abs(val))}`
+  return `${val >= 0 ? '东' : '西'}${formatAxis(Math.abs(val))}°`
 }
 
 function formatLat(y) {
   const val = (260 - Number(y)) / 4
-  return `${val >= 0 ? 'N' : 'S'}${formatAxis(Math.abs(val))}`
+  return `${val >= 0 ? '北' : '南'}${formatAxis(Math.abs(val))}°`
 }
 
 function formatCoord(node) {
@@ -241,7 +362,7 @@ function formatCoord(node) {
 }
 
 onBeforeUnmount(() => {
-  stopNodeDrag()
+  stopDrag()
 })
 </script>
 
@@ -265,7 +386,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="editMode" class="edit-tip">已开启精调：可拖拽节点，或在右侧使用坐标微调（别忘了点页面右上角“保存当前编辑”）。</div>
+      <div v-if="editMode" class="edit-tip">已开启精调：可拖拽地标，也可直接拖拽地名；完成后请点击页面右上角“保存当前编辑”。</div>
 
       <el-empty v-if="!normalizedNodes.length" description="暂无地图数据" />
       <svg v-else ref="mapSvgRef" class="map-svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet">
@@ -314,10 +435,10 @@ onBeforeUnmount(() => {
           </g>
         </g>
 
-        <text x="492" y="30" class="dir">N</text>
-        <text x="492" y="510" class="dir">S</text>
-        <text x="968" y="266" class="dir">E</text>
-        <text x="22" y="266" class="dir">W</text>
+        <text x="492" y="30" class="dir">北</text>
+        <text x="492" y="510" class="dir">南</text>
+        <text x="968" y="266" class="dir">东</text>
+        <text x="22" y="266" class="dir">西</text>
 
         <g v-if="showLinks">
           <line
@@ -334,15 +455,18 @@ onBeforeUnmount(() => {
           />
         </g>
 
-        <g
-          v-if="editMode && selectedNode"
-          class="guide-cross"
-        >
+        <g v-if="editMode && selectedNode" class="guide-cross">
           <line :x1="selectedNode.x" y1="0" :x2="selectedNode.x" y2="520" stroke="#334155" stroke-dasharray="4 4" stroke-opacity="0.35" />
           <line x1="0" :y1="selectedNode.y" x2="1000" :y2="selectedNode.y" stroke="#334155" stroke-dasharray="4 4" stroke-opacity="0.35" />
         </g>
 
-        <g v-for="node in normalizedNodes" :key="node.id" class="node-group" @click="selectNode(node.id)" @mousedown.prevent="startNodeDrag(node, $event)">
+        <g
+          v-for="node in normalizedNodes"
+          :key="node.id"
+          class="node-group"
+          @click="selectNode(node.id)"
+          @mousedown.prevent="startNodeDrag(node, $event)"
+        >
           <circle
             :cx="node.x"
             :cy="node.y"
@@ -360,9 +484,9 @@ onBeforeUnmount(() => {
             :class="{ grab: editMode, grabbing: draggingNodeId === node.id }"
           />
 
-          <g v-if="showLabels">
-            <text :x="node.x + nodeRadius(node) + 8" :y="node.y + 4" class="label">{{ node.name }}</text>
-            <text :x="node.x + nodeRadius(node) + 8" :y="node.y + 20" class="sub-label">{{ formatCoord(node) }}</text>
+          <g v-if="showLabels" @mousedown.prevent="startLabelDrag(node, $event)">
+            <text :x="node.x + node.labelDx" :y="node.y + node.labelDy" class="label" :class="{ grab: editMode, grabbing: draggingLabelId === node.id }">{{ node.name }}</text>
+            <text :x="node.x + node.labelDx" :y="node.y + node.labelDy + 16" class="sub-label">{{ formatCoord(node) }}</text>
           </g>
         </g>
 
@@ -370,10 +494,10 @@ onBeforeUnmount(() => {
           <circle cx="0" cy="0" r="28" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5" />
           <polygon points="0,-23 6,0 0,-6 -6,0" fill="#dc2626" />
           <polygon points="0,23 6,0 0,6 -6,0" fill="#1e293b" />
-          <text x="0" y="-33" text-anchor="middle" class="compass-text">N</text>
-          <text x="0" y="40" text-anchor="middle" class="compass-text">S</text>
-          <text x="34" y="4" text-anchor="middle" class="compass-text">E</text>
-          <text x="-34" y="4" text-anchor="middle" class="compass-text">W</text>
+          <text x="0" y="-33" text-anchor="middle" class="compass-text">北</text>
+          <text x="0" y="40" text-anchor="middle" class="compass-text">南</text>
+          <text x="34" y="4" text-anchor="middle" class="compass-text">东</text>
+          <text x="-34" y="4" text-anchor="middle" class="compass-text">西</text>
         </g>
 
         <g class="scale" transform="translate(62,486)">
@@ -383,13 +507,13 @@ onBeforeUnmount(() => {
           <line x1="140" y1="-6" x2="140" y2="6" stroke="#0f172a" stroke-width="2" />
           <text x="0" y="-10" class="scale-text">0</text>
           <text x="62" y="-10" class="scale-text">{{ Math.round(scaleDistance / 2) }}</text>
-          <text x="130" y="-10" class="scale-text">{{ scaleDistance }} km</text>
+          <text x="130" y="-10" class="scale-text">{{ scaleDistance }} 千米</text>
         </g>
       </svg>
 
       <div class="legend">
-        <span v-for="(color, type) in typeColorMap" :key="type" class="legend-item">
-          <i :style="{ background: color }"></i>{{ type }}
+        <span v-for="([type, meta]) in legendEntries" :key="type" class="legend-item">
+          <i :style="{ background: meta.color }"></i>{{ meta.label }}
         </span>
       </div>
     </div>
@@ -399,17 +523,25 @@ onBeforeUnmount(() => {
         <template #header>
           <div class="side-title">{{ selectedNode.name }}</div>
         </template>
+
         <div class="field"><b>方位定位：</b>{{ formatCoord(selectedNode) }}</div>
+        <div class="field"><b>地标类型：</b>{{ selectedNode.typeLabel }}</div>
         <div class="field"><b>势力：</b>{{ selectedNode.faction }}</div>
         <div class="field"><b>危险等级：</b><el-tag :type="dangerTagType[selectedNode.danger] || 'info'" size="small">{{ selectedNode.danger }}</el-tag></div>
         <div class="field"><b>画布坐标：</b>{{ selectedNode.x }}, {{ selectedNode.y }}</div>
 
         <el-divider style="margin: 12px 0" />
 
-        <div class="field"><b>坐标精调：</b></div>
+        <div class="field"><b>地标坐标精调：</b></div>
         <div class="coord-editor">
           <el-input-number v-model="selectedX" :min="MAP_MIN_X" :max="MAP_MAX_X" :step="1" size="small" controls-position="right" />
           <el-input-number v-model="selectedY" :min="MAP_MIN_Y" :max="MAP_MAX_Y" :step="1" size="small" controls-position="right" />
+        </div>
+
+        <div class="field" style="margin-top: 10px"><b>地名偏移精调：</b></div>
+        <div class="coord-editor">
+          <el-input-number v-model="selectedLabelDx" :min="LABEL_DX_MIN" :max="LABEL_DX_MAX" :step="1" size="small" controls-position="right" />
+          <el-input-number v-model="selectedLabelDy" :min="LABEL_DY_MIN" :max="LABEL_DY_MAX" :step="1" size="small" controls-position="right" />
         </div>
 
         <div class="nudge-wrap">
@@ -419,11 +551,19 @@ onBeforeUnmount(() => {
             <el-option :value="10" label="步长 10" />
           </el-select>
           <div class="nudge-pad">
-            <el-button size="small" @click="nudgeNode(0, -1)">↑</el-button>
-            <el-button size="small" @click="nudgeNode(-1, 0)">←</el-button>
-            <el-button size="small" @click="nudgeNode(1, 0)">→</el-button>
-            <el-button size="small" @click="nudgeNode(0, 1)">↓</el-button>
+            <el-button size="small" @click="nudgeNode(0, -1)">点↑</el-button>
+            <el-button size="small" @click="nudgeNode(-1, 0)">点←</el-button>
+            <el-button size="small" @click="nudgeNode(1, 0)">点→</el-button>
+            <el-button size="small" @click="nudgeNode(0, 1)">点↓</el-button>
           </div>
+        </div>
+
+        <div class="nudge-wrap" style="margin-top: 6px">
+          <el-button size="small" @click="nudgeLabel(0, -1)">名↑</el-button>
+          <el-button size="small" @click="nudgeLabel(-1, 0)">名←</el-button>
+          <el-button size="small" @click="nudgeLabel(1, 0)">名→</el-button>
+          <el-button size="small" @click="nudgeLabel(0, 1)">名↓</el-button>
+          <el-button size="small" @click="resetLabelOffset">重置地名</el-button>
         </div>
 
         <div class="desc">{{ selectedNode.description }}</div>
@@ -570,6 +710,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .nudge-pad {
   display: grid;
