@@ -39,7 +39,11 @@ window.addEventListener('mousemove', onMove)
 window.addEventListener('mouseup', onUp)
 
 const loadRecords = async () => {
-  records.value = await aiChatRecordApi(props.conceiveId)
+  try {
+    records.value = await aiChatRecordApi(props.conceiveId)
+  } catch {
+    // 消息由全局拦截器处理；这里吞掉异常避免 Vue 抛未处理警告。
+  }
 }
 
 const parsePatch = (patch) => {
@@ -77,6 +81,8 @@ const send = async () => {
     } else {
       ElMessage.success('已收到微调补丁，点击“确认同步”即可写入页面')
     }
+  } catch {
+    // 具体错误由全局 axios 拦截器统一提示。
   } finally {
     loading.value = false
   }
@@ -99,12 +105,16 @@ const syncPatch = async () => {
     ElMessage.warning('当前没有可同步的微调内容')
     return
   }
-  const merged = deepMerge(props.aiResult, latestPatch.value)
-  await aiChatSyncApi({ conceiveId: props.conceiveId, aiResult: merged })
-  ElMessage.success('微调已同步到构思结果')
-  emit('synced', merged)
-  latestPatch.value = null
-  await loadRecords()
+  try {
+    const merged = deepMerge(props.aiResult, latestPatch.value)
+    await aiChatSyncApi({ conceiveId: props.conceiveId, aiResult: merged })
+    ElMessage.success('微调已同步到构思结果')
+    emit('synced', merged)
+    latestPatch.value = null
+    await loadRecords()
+  } catch {
+    // 具体错误由全局 axios 拦截器统一提示。
+  }
 }
 
 watch(() => props.conceiveId, async () => {
