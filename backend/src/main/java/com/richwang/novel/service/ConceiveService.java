@@ -61,13 +61,16 @@ public class ConceiveService {
                 factions(array{name,stance,goal}),
                 relations(array{source,target,label}),
                 foreshadows(array{setup,payoff,timing}),
-                map(array{id,name,x,y,type,faction,danger,description,links}),
+                map(array{id,name,x,y,type,faction,danger,terrain,climate,description,links,rivers,roads}),
                 inspirations(array)
 
                 map字段约束：
                 - x范围建议 80~920，y范围建议 80~460（用于前端可视化坐标）
                 - links 为当前节点连接的其他节点 id 数组
-                - type 参考值：capital/city/fortress/wild/ruin/port
+                - type 参考值：capital/city/fortress/wild/ruin/port/sect/secret
+                - terrain 参考值：plain/mountain/forest/desert/swamp/lake/volcano/ocean
+                - climate 参考值：temperate/tropical/arid/polar/subtropical
+                - rivers/roads 格式为数组，每项为 {targetId, label}，label 如"长江"、"御道"
 
                 mainLine 要求体现三幕推进；foreshadows 至少给 3 组伏笔。
 
@@ -265,41 +268,25 @@ public class ConceiveService {
 
         List<Map<String, Object>> mapList = normalizeMapNodes(toObjectList(raw.get("map")));
         if (mapList.isEmpty()) {
-            mapList = List.of(
-                    new LinkedHashMap<>(Map.of(
-                            "id", "capital",
-                            "name", "主城",
-                            "x", 500,
-                            "y", 220,
-                            "type", "capital",
-                            "faction", "中立",
-                            "danger", "中",
-                            "description", "剧情核心冲突发生地",
-                            "links", List.of("frontier", "ruin")
-                    )),
-                    new LinkedHashMap<>(Map.of(
-                            "id", "frontier",
-                            "name", "边境要塞",
-                            "x", 260,
-                            "y", 340,
-                            "type", "fortress",
-                            "faction", "守备军",
-                            "danger", "高",
-                            "description", "主角首次卷入冲突的前线区域",
-                            "links", List.of("capital")
-                    )),
-                    new LinkedHashMap<>(Map.of(
-                            "id", "ruin",
-                            "name", "遗迹禁区",
-                            "x", 760,
-                            "y", 170,
-                            "type", "ruin",
-                            "faction", "未知",
-                            "danger", "高",
-                            "description", "关键线索与反转来源",
-                            "links", List.of("capital")
-                    ))
-            );
+            Map<String, Object> node1 = new LinkedHashMap<>();
+            node1.put("id", "capital"); node1.put("name", "主城"); node1.put("x", 500); node1.put("y", 220);
+            node1.put("type", "capital"); node1.put("faction", "中立"); node1.put("danger", "中");
+            node1.put("terrain", "plain"); node1.put("climate", "temperate");
+            node1.put("description", "剧情核心冲突发生地"); node1.put("links", List.of("frontier", "ruin"));
+
+            Map<String, Object> node2 = new LinkedHashMap<>();
+            node2.put("id", "frontier"); node2.put("name", "边境要塞"); node2.put("x", 260); node2.put("y", 340);
+            node2.put("type", "fortress"); node2.put("faction", "守备军"); node2.put("danger", "高");
+            node2.put("terrain", "mountain"); node2.put("climate", "temperate");
+            node2.put("description", "主角首次卷入冲突的前线区域"); node2.put("links", List.of("capital"));
+
+            Map<String, Object> node3 = new LinkedHashMap<>();
+            node3.put("id", "ruin"); node3.put("name", "遗迹禁区"); node3.put("x", 760); node3.put("y", 170);
+            node3.put("type", "ruin"); node3.put("faction", "未知"); node3.put("danger", "高");
+            node3.put("terrain", "forest"); node3.put("climate", "tropical");
+            node3.put("description", "关键线索与反转来源"); node3.put("links", List.of("capital"));
+
+            mapList = List.of(node1, node2, node3);
         }
         result.put("map", mapList);
 
@@ -379,11 +366,17 @@ public class ConceiveService {
             String type = firstNonBlank(asText(item.get("type")), "city");
             String faction = firstNonBlank(asText(item.get("faction")), "中立");
             String danger = firstNonBlank(asText(item.get("danger")), "中");
+            String terrain = firstNonBlank(asText(item.get("terrain")), "plain");
+            String climate = firstNonBlank(asText(item.get("climate")), "temperate");
 
             List<String> links = toStringList(item.get("links"));
             if (links.isEmpty()) {
                 links = toStringList(item.get("connections"));
             }
+
+            // 归一化河流/道路
+            List<Map<String, Object>> rivers = toObjectList(item.get("rivers"));
+            List<Map<String, Object>> roads = toObjectList(item.get("roads"));
 
             Map<String, Object> normalized = new LinkedHashMap<>();
             normalized.put("id", id);
@@ -394,8 +387,12 @@ public class ConceiveService {
             normalized.put("faction", faction);
             normalized.put("danger", danger);
             normalized.put("level", level);
+            normalized.put("terrain", terrain);
+            normalized.put("climate", climate);
             normalized.put("description", description);
             normalized.put("links", links);
+            normalized.put("rivers", rivers);
+            normalized.put("roads", roads);
             result.add(normalized);
         }
         return result;

@@ -32,13 +32,60 @@ const draggingLabelId = ref('')
 const dragOffsetX = ref(0)
 const dragOffsetY = ref(0)
 
+// ===================== 撤销/重做历史栈 =====================
+const MAX_HISTORY = 50
+const undoStack = ref([])
+const redoStack = ref([])
+
+// ===================== 鹰眼/小地图 =====================
+const showEagleEye = ref(true)
+const eagleEyeRef = ref(null)
+const eagleSize = 160   // 小地图画布尺寸
+const eaglePadding = 8
+
+// ===================== 视口拖拽平移 =====================
+const isPanning = ref(false)
+const panStart = ref({ x: 0, y: 0 })
+const panBaseZoom = ref(1)
+const panTranslate = ref({ x: 0, y: 0 })  // 累积平移补偿
+
+// ===================== 标签自动避让 =====================
+const showAutoLabel = ref(true)
+
+// ===================== 河流/道路数据（来自节点扩展字段）=====================
+const showRivers = ref(true)
+const showRoads = ref(true)
+const showClimate = ref(false)
+
+// ===================== 地形/气候元数据 =====================
+const terrainMeta = {
+  plain:    { color: '#b5d99c', label: '平原',     icon: 'grass' },
+  mountain: { color: '#8b7355', label: '山脉',     icon: 'mountain' },
+  forest:   { color: '#2d6a4f', label: '森林',     icon: 'tree' },
+  desert:   { color: '#e9c46a', label: '沙漠',     icon: 'sand' },
+  swamp:    { color: '#5a7a6b', label: '沼泽',     icon: 'swamp' },
+  ocean:    { color: '#1d4e89', label: '海域',     icon: 'wave' },
+  lake:     { color: '#5e99b5', label: '湖泊',     icon: 'drop' },
+  volcano:  { color: '#c0392b', label: '火山',     icon: 'fire' }
+}
+
+const climateMeta = {
+  temperate: { label: '温带',  badge: 'info' },
+  tropical:  { label: '热带',  badge: 'warning' },
+  arid:      { label: '干旱',  badge: 'danger' },
+  polar:     { label: '极寒',  badge: '' },
+  subtropical: { label: '亚热带', badge: 'success' }
+}
+
 const typeMeta = {
-  capital: { color: '#f97316', label: '都城' },
-  city: { color: '#0ea5e9', label: '城市' },
+  capital:  { color: '#f97316', label: '都城' },
+  city:     { color: '#0ea5e9', label: '城市' },
   fortress: { color: '#ef4444', label: '要塞' },
-  wild: { color: '#22c55e', label: '荒野' },
-  ruin: { color: '#a855f7', label: '遗迹' },
-  port: { color: '#14b8a6', label: '港口' }
+  wild:     { color: '#22c55e', label: '荒野' },
+  ruin:     { color: '#a855f7', label: '遗迹' },
+  port:     { color: '#14b8a6', label: '港口' },
+  sect:     { color: '#7c3aed', label: '宗门' },   // 新增宗门类型
+  secret:   { color: '#374151', label: '秘境' }    // 新增秘境类型
 }
 
 const typeAlias = {
@@ -67,12 +114,33 @@ const dangerTagType = {
 }
 
 const regionTypeOptions = [
-  { value: 'capital', label: '都城' },
-  { value: 'city', label: '城市' },
+  { value: 'capital',  label: '都城' },
+  { value: 'city',     label: '城市' },
   { value: 'fortress', label: '要塞' },
-  { value: 'wild', label: '荒野' },
-  { value: 'ruin', label: '遗迹' },
-  { value: 'port', label: '港口' }
+  { value: 'wild',     label: '荒野' },
+  { value: 'ruin',     label: '遗迹' },
+  { value: 'port',     label: '港口' },
+  { value: 'sect',     label: '宗门' },
+  { value: 'secret',   label: '秘境' }
+]
+
+const terrainOptions = [
+  { value: 'plain',    label: '平原' },
+  { value: 'mountain', label: '山脉' },
+  { value: 'forest',   label: '森林' },
+  { value: 'desert',   label: '沙漠' },
+  { value: 'swamp',    label: '沼泽' },
+  { value: 'ocean',    label: '海域' },
+  { value: 'lake',     label: '湖泊' },
+  { value: 'volcano',  label: '火山' }
+]
+
+const climateOptions = [
+  { value: 'temperate',   label: '温带' },
+  { value: 'tropical',    label: '热带' },
+  { value: 'arid',        label: '干旱' },
+  { value: 'polar',       label: '极寒' },
+  { value: 'subtropical', label: '亚热带' }
 ]
 
 const dangerOptions = ['低', '中', '高']
@@ -190,6 +258,237 @@ function centroid(points) {
   return { x: sum.x / points.length, y: sum.y / points.length }
 }
 
+// ===================== 地形符号 SVG path 生成 =====================
+function terrainSymbol(type, cx, cy, size = 18) {
+  const half = size / 2
+  switch (type) {
+    case 'mountain': {
+      return {
+        d: `M ${cx} ${cy - half} L ${cx + half} ${cy + half * 0.6} L ${cx - half} ${cy + half * 0.6} Z`,
+        fill: '#8b7355'
+      }
+    }
+    case 'forest': {
+      const s = half * 0.5
+      return {
+        d: `M ${cx} ${cy - s * 1.6} L ${cx + s} ${cy + s * 0.5} Z M ${cx - s * 0.5} ${cy - s * 0.2} L ${cx + s * 0.5} ${cy + s * 0.9} Z M ${cx + s * 0.25} ${cy + s * 0.2} L ${cx + s * 0.85} ${cy + s * 0.9} Z`,
+        fill: '#2d6a4f'
+      }
+    }
+    case 'lake':
+    case 'ocean': {
+      return {
+        d: `M ${cx - half} ${cy} Q ${cx - half * 0.3} ${cy - half * 0.45} ${cx} ${cy} Q ${cx + half * 0.3} ${cy + half * 0.45} ${cx + half} ${cy}`,
+        fill: 'none',
+        stroke: type === 'lake' ? '#5e99b5' : '#1d4e89',
+        strokeWidth: 2
+      }
+    }
+    case 'desert': {
+      return {
+        d: `M ${cx - half} ${cy + half * 0.3} Q ${cx - half * 0.3} ${cy - half * 0.4} ${cx} ${cy + half * 0.2} Q ${cx + half * 0.3} ${cy - half * 0.5} ${cx + half} ${cy + half * 0.3}`,
+        fill: 'none', stroke: '#c9a84c', strokeWidth: 1.5
+      }
+    }
+    case 'volcano': {
+      return {
+        d: `M ${cx} ${cy - half * 1.2} L ${cx + half} ${cy + half * 0.6} L ${cx - half} ${cy + half * 0.6} Z`,
+        fill: '#8b4513'
+      }
+    }
+    case 'swamp': {
+      const s = half * 0.45
+      return {
+        d: `M ${cx - s} ${cy + s} Q ${cx - s} ${cy - half * 0.5} ${cx - s * 0.4} ${cy - half * 0.9} M ${cx} ${cy + s} Q ${cx} ${cy - half * 0.3} ${cx} ${cy - half * 0.8} M ${cx + s} ${cy + s} Q ${cx + s} ${cy - half * 0.5} ${cx + s * 0.4} ${cy - half * 0.9}`,
+        fill: 'none', stroke: '#4a7c6f', strokeWidth: 1.5
+      }
+    }
+    default:
+      return null
+  }
+}
+
+// ===================== 标签自动避让（力导向算法）=====================
+function autoLabelOffsets(nodes) {
+  if (!showAutoLabel.value) return {}
+  const offsets = {}
+  const MIN_DIST = 55
+
+  nodes.forEach((n) => {
+    offsets[n.id] = { dx: defaultLabelDx(n), dy: defaultLabelDy(n) }
+  })
+
+  for (let iter = 0; iter < 10; iter++) {
+    let moved = false
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j]
+        const oxA = offsets[a.id]?.dx ?? defaultLabelDx(a)
+        const oyA = offsets[a.id]?.dy ?? defaultLabelDy(a)
+        const oxB = offsets[b.id]?.dx ?? defaultLabelDx(b)
+        const oyB = offsets[b.id]?.dy ?? defaultLabelDy(b)
+        const ax = a.x + oxA, ay = a.y + oyA
+        const bx = b.x + oxB, by = b.y + oyB
+        const dx = bx - ax, dy = by - ay
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist < MIN_DIST && dist > 0.1) {
+          const push = (MIN_DIST - dist) / 2
+          const nx = dx / dist, ny = dy / dist
+          offsets[a.id].dx = clampLabelDx(offsets[a.id].dx - nx * push)
+          offsets[a.id].dy = clampLabelDy(offsets[a.id].dy - ny * push)
+          offsets[b.id].dx = clampLabelDx(offsets[b.id].dx + nx * push)
+          offsets[b.id].dy = clampLabelDy(offsets[b.id].dy + ny * push)
+          moved = true
+        }
+      }
+    }
+    if (!moved) break
+  }
+  return offsets
+}
+
+const autoOffsets = computed(() => autoLabelOffsets(normalizedNodes.value))
+
+// ===================== 河流/道路 computed =====================
+const riversData = computed(() => {
+  if (!showRivers.value) return []
+  const result = [], resolved = new Set()
+  normalizedNodes.value.forEach((node) => {
+    ;(node.rivers || []).forEach((river) => {
+      const targetId = typeof river === 'string' ? river : river.targetId
+      const label = typeof river === 'object' ? (river.label || '河流') : '河流'
+      const key = [node.id, targetId].sort().join('::')
+      if (resolved.has(key)) return
+      resolved.add(key)
+      const target = normalizedNodes.value.find((n) => n.id === targetId)
+      if (!target) return
+      result.push({ source: node, target, label })
+    })
+  })
+  return result
+})
+
+const roadsData = computed(() => {
+  if (!showRoads.value) return []
+  const result = [], resolved = new Set()
+  normalizedNodes.value.forEach((node) => {
+    ;(node.roads || []).forEach((road) => {
+      const targetId = typeof road === 'string' ? road : road.targetId
+      const label = typeof road === 'object' ? (road.label || '道路') : '道路'
+      const key = [node.id, targetId].sort().join('::')
+      if (resolved.has(key)) return
+      resolved.add(key)
+      const target = normalizedNodes.value.find((n) => n.id === targetId)
+      if (!target) return
+      result.push({ source: node, target, label })
+    })
+  })
+  return result
+})
+
+// ===================== 视口计算 =====================
+const MAP_W = 1000
+const MAP_H = 520
+
+const currentViewBox = computed(() => {
+  const z = zoom.value
+  const w = MAP_W / z
+  const h = MAP_H / z
+  const tx = panTranslate.value.x / z
+  const ty = panTranslate.value.y / z
+  const x = (MAP_W - w) / 2 + tx
+  const y = (MAP_H - h) / 2 + ty
+  return { x, y, w, h }
+})
+
+const eagleViewport = computed(() => {
+  const vb = currentViewBox.value
+  return { rx: vb.x / MAP_W, ry: vb.y / MAP_H, rw: vb.w / MAP_W, rh: vb.h / MAP_H }
+})
+
+const eagleNodes = computed(() => {
+  const es = eagleSize - eaglePadding * 2
+  return normalizedNodes.value.map((n) => ({
+    id: n.id,
+    ex: eaglePadding + (n.x / MAP_W) * es,
+    ey: eaglePadding + (n.y / MAP_H) * es,
+    color: typeMeta[n.type]?.color || '#64748b'
+  }))
+})
+
+function eagleClick(e) {
+  if (!eagleEyeRef.value) return
+  const rect = eagleEyeRef.value.getBoundingClientRect()
+  const ex = (e.clientX - rect.left) / rect.width
+  const ey = (e.clientY - rect.top) / rect.height
+  const vb = currentViewBox.value
+  panTranslate.value = {
+    x: (ex - 0.5) * vb.w * zoom.value,
+    y: (ey - 0.5) * vb.h * zoom.value
+  }
+}
+
+// ===================== 撤销/重做 =====================
+function snapshotMap() {
+  if (!Array.isArray(props.mapList)) return
+  const snap = JSON.parse(JSON.stringify(props.mapList))
+  undoStack.value.push(snap)
+  if (undoStack.value.length > MAX_HISTORY) undoStack.value.shift()
+  redoStack.value = []
+}
+
+function undo() {
+  if (!undoStack.value.length || !Array.isArray(props.mapList)) return
+  redoStack.value.push(JSON.parse(JSON.stringify(props.mapList)))
+  const prev = undoStack.value.pop()
+  props.mapList.splice(0, props.mapList.length, ...prev)
+  ElMessage.success('已撤销')
+}
+
+function redo() {
+  if (!redoStack.value.length || !Array.isArray(props.mapList)) return
+  undoStack.value.push(JSON.parse(JSON.stringify(props.mapList)))
+  const next = redoStack.value.pop()
+  props.mapList.splice(0, props.mapList.length, ...next)
+  ElMessage.success('已重做')
+}
+
+// 键盘快捷键
+function onKeyDown(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo() }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
+
+// ===================== 节点操作统一入口（带历史记录）=====================
+function updateNodeField(nodeId, key, value) {
+  if (!Array.isArray(props.mapList)) return
+  snapshotMap()
+  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
+  if (index < 0) return
+  props.mapList[index][key] = value
+}
+
+function updateNodePosition(nodeId, nextX, nextY) {
+  if (!Array.isArray(props.mapList)) return
+  snapshotMap()
+  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
+  if (index < 0) return
+  props.mapList[index].x = to1(clampX(nextX))
+  props.mapList[index].y = to1(clampY(nextY))
+}
+
+function updateLabelOffset(nodeId, nextDx, nextDy) {
+  if (!Array.isArray(props.mapList)) return
+  snapshotMap()
+  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
+  if (index < 0) return
+  props.mapList[index].labelDx = to1(clampLabelDx(nextDx))
+  props.mapList[index].labelDy = to1(clampLabelDy(nextDy))
+}
+
 const normalizedNodes = computed(() => {
   return (props.mapList || []).map((item, index) => {
     const id = getNodeId(item, index)
@@ -203,10 +502,21 @@ const normalizedNodes = computed(() => {
     const danger = item.danger || '中'
     const links = Array.isArray(item.links) ? item.links : []
     const boundaryPoints = normalizeBoundaryPoints(item.boundaryPoints || item.boundary || item.border)
+    // 扩展字段：地形/气候
+    const terrain = item.terrain || 'plain'
+    const climate = item.climate || 'temperate'
+    // 河流关联（格式：[{targetId, label}]）
+    const rivers = Array.isArray(item.rivers) ? item.rivers : []
+    // 道路关联
+    const roads = Array.isArray(item.roads) ? item.roads : []
 
-    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, rawIndex: index }
-    const labelDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : defaultLabelDx(baseNode)
-    const labelDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : defaultLabelDy(baseNode)
+    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, terrain, climate, rivers, roads, rawIndex: index }
+    // 优先用用户手动偏移，否则用自动避让偏移，最后才用默认偏移
+    const userDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : null
+    const userDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : null
+    const autoOff = autoOffsets.value[id] || {}
+    const labelDx = userDx !== null ? userDx : (autoOff.dx ?? defaultLabelDx(baseNode))
+    const labelDy = userDy !== null ? userDy : (autoOff.dy ?? defaultLabelDy(baseNode))
 
     return {
       ...baseNode,
@@ -257,6 +567,17 @@ const terrainBlobs = computed(() => {
     r: 84 + node.level * 18,
     color: typeMeta[node.type]?.color || '#64748b'
   }))
+})
+
+// 地形符号（山脉/森林等 SVG 图形）
+const terrainSymbols = computed(() => {
+  if (!showTerrain.value) return []
+  return normalizedNodes.value
+    .map((node) => {
+      const sym = terrainSymbol(node.terrain || 'plain', node.x, node.y - nodeRadius(node) - 14, 16)
+      return sym ? { id: node.id + '-sym', ...sym, nodeId: node.id } : null
+    })
+    .filter(Boolean)
 })
 
 const factionBoundaries = computed(() => {
@@ -408,6 +729,22 @@ const selectedFaction = computed({
   }
 })
 
+const selectedTerrain = computed({
+  get: () => selectedNode.value?.terrain || 'plain',
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'terrain', String(v || 'plain'))
+  }
+})
+
+const selectedClimate = computed({
+  get: () => selectedNode.value?.climate || 'temperate',
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'climate', String(v || 'temperate'))
+  }
+})
+
 const selectedDanger = computed({
   get: () => selectedNode.value?.danger || '中',
   set: (v) => {
@@ -440,6 +777,46 @@ const selectedLinksText = computed({
       .filter(Boolean)
       .map((t) => resolveNodeByLink(t)?.id || t)
     updateNodeField(selectedNode.value.id, 'links', Array.from(new Set(tokens)))
+  }
+})
+
+// 河流文本（格式：targetId:河名，多行）
+const selectedRiversText = computed({
+  get: () => {
+    if (!selectedNode.value) return ''
+    return (selectedNode.value.rivers || []).map((r) => {
+      if (typeof r === 'string') return r
+      return `${r.targetId || ''}:${r.label || '河流'}`
+    }).join('\n')
+  },
+  set: (v) => {
+    if (!selectedNode.value) return
+    const lines = String(v || '').split('\n').filter(Boolean)
+    const rivers = lines.map((line) => {
+      const [targetId, label = '河流'] = line.split(':')
+      return { targetId: targetId.trim(), label: label.trim() }
+    }).filter((r) => r.targetId)
+    updateNodeField(selectedNode.value.id, 'rivers', rivers)
+  }
+})
+
+// 道路文本（格式：targetId:路名，多行）
+const selectedRoadsText = computed({
+  get: () => {
+    if (!selectedNode.value) return ''
+    return (selectedNode.value.roads || []).map((r) => {
+      if (typeof r === 'string') return r
+      return `${r.targetId || ''}:${r.label || '道路'}`
+    }).join('\n')
+  },
+  set: (v) => {
+    if (!selectedNode.value) return
+    const lines = String(v || '').split('\n').filter(Boolean)
+    const roads = lines.map((line) => {
+      const [targetId, label = '道路'] = line.split(':')
+      return { targetId: targetId.trim(), label: label.trim() }
+    }).filter((r) => r.targetId)
+    updateNodeField(selectedNode.value.id, 'roads', roads)
   }
 })
 
@@ -490,32 +867,6 @@ watch(normalizedNodes, (nodes) => {
 const zoomIn = () => { zoom.value = Math.min(2.4, Number((zoom.value + 0.2).toFixed(1))) }
 const zoomOut = () => { zoom.value = Math.max(0.8, Number((zoom.value - 0.2).toFixed(1))) }
 const resetZoom = () => { zoom.value = 1 }
-
-function updateNodePosition(nodeId, nextX, nextY) {
-  if (!Array.isArray(props.mapList)) return
-  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
-  if (index < 0) return
-  const item = props.mapList[index]
-  item.x = to1(clampX(nextX))
-  item.y = to1(clampY(nextY))
-}
-
-function updateNodeField(nodeId, key, value) {
-  if (!Array.isArray(props.mapList)) return
-  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
-  if (index < 0) return
-  const item = props.mapList[index]
-  item[key] = value
-}
-
-function updateLabelOffset(nodeId, nextDx, nextDy) {
-  if (!Array.isArray(props.mapList)) return
-  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
-  if (index < 0) return
-  const item = props.mapList[index]
-  item.labelDx = to1(clampLabelDx(nextDx))
-  item.labelDy = to1(clampLabelDy(nextDy))
-}
 
 function toSvgPoint(e) {
   const svg = mapSvgRef.value
@@ -643,10 +994,17 @@ onBeforeUnmount(() => {
           <el-switch v-model="showGrid" inline-prompt active-text="坐标" inactive-text="坐标" />
           <el-switch v-model="showBorders" inline-prompt active-text="边界" inactive-text="边界" />
           <el-switch v-model="showLinks" inline-prompt active-text="航线" inactive-text="航线" />
+          <el-switch v-model="showRivers" inline-prompt active-text="河流" inactive-text="河流" />
+          <el-switch v-model="showRoads" inline-prompt active-text="道路" inactive-text="道路" />
           <el-switch v-model="showLabels" inline-prompt active-text="地名" inactive-text="地名" />
+          <el-switch v-model="showClimate" inline-prompt active-text="气候" inactive-text="气候" />
           <el-switch v-model="editMode" inline-prompt active-text="精调" inactive-text="精调" />
+          <el-switch v-model="showAutoLabel" inline-prompt active-text="避让" inactive-text="避让" />
+          <el-switch v-model="showEagleEye" inline-prompt active-text="鹰眼" inactive-text="鹰眼" />
         </div>
         <div class="right">
+          <el-button size="small" @click="undo" :disabled="!undoStack.length" title="撤销 Ctrl+Z">↩</el-button>
+          <el-button size="small" @click="redo" :disabled="!redoStack.length" title="重做 Ctrl+Y">↪</el-button>
           <el-button size="small" @click="zoomOut">-</el-button>
           <span class="zoom-text">{{ Math.round(zoom * 100) }}%</span>
           <el-button size="small" @click="zoomIn">+</el-button>
@@ -763,6 +1121,66 @@ onBeforeUnmount(() => {
           />
         </g>
 
+        <!-- 河流层 -->
+        <g v-if="showRivers">
+          <template v-for="(river, index) in riversData" :key="`river-${index}`">
+            <path
+              :d="`M ${river.source.x} ${river.source.y} Q ${(river.source.x + river.target.x) / 2 + 20} ${(river.source.y + river.target.y) / 2 - 30} ${river.target.x} ${river.target.y}`"
+              fill="none"
+              stroke="#1d6fa4"
+              stroke-width="3"
+              stroke-linecap="round"
+              opacity="0.75"
+            />
+            <text
+              :x="(river.source.x + river.target.x) / 2 + 8"
+              :y="(river.source.y + river.target.y) / 2 - 8"
+              class="route-label"
+            >{{ river.label }}</text>
+          </template>
+        </g>
+
+        <!-- 道路层 -->
+        <g v-if="showRoads">
+          <template v-for="(road, index) in roadsData" :key="`road-${index}`">
+            <line
+              :x1="road.source.x"
+              :y1="road.source.y"
+              :x2="road.target.x"
+              :y2="road.target.y"
+              stroke="#8b6914"
+              stroke-width="2"
+              stroke-dasharray="12 6"
+              stroke-linecap="round"
+              opacity="0.7"
+            />
+            <text
+              :x="(road.source.x + road.target.x) / 2"
+              :y="(road.source.y + road.target.y) / 2 - 6"
+              class="route-label"
+            >{{ road.label }}</text>
+          </template>
+        </g>
+
+        <!-- 气候标签层 -->
+        <g v-if="showClimate">
+          <text
+            v-for="node in normalizedNodes"
+            :key="`clim-${node.id}`"
+            :x="node.x + nodeRadius(node) + 10"
+            :y="node.y - nodeRadius(node) - 6"
+            class="climate-tag"
+          >{{ climateMeta[node.climate]?.label || '' }}</text>
+        </g>
+
+        <!-- 地形符号层 -->
+        <g v-if="showTerrain">
+          <template v-for="sym in terrainSymbols" :key="sym.id">
+            <path :d="sym.d" :fill="sym.fill" opacity="0.85" />
+            <path v-if="sym.extra" :d="sym.extra.d" :fill="sym.extra.fill" :stroke="sym.extra.stroke" :stroke-width="sym.extra.strokeWidth" />
+          </template>
+        </g>
+
         <g v-if="editMode && selectedNode" class="guide-cross">
           <line :x1="selectedNode.x" y1="0" :x2="selectedNode.x" y2="520" stroke="#334155" stroke-dasharray="4 4" stroke-opacity="0.35" />
           <line x1="0" :y1="selectedNode.y" x2="1000" :y2="selectedNode.y" stroke="#334155" stroke-dasharray="4 4" stroke-opacity="0.35" />
@@ -817,6 +1235,45 @@ onBeforeUnmount(() => {
           <text x="62" y="-10" class="scale-text">{{ Math.round(scaleDistance / 2) }}</text>
           <text x="130" y="-10" class="scale-text">{{ scaleDistance }} 千米</text>
         </g>
+
+        <!-- 鹰眼/小地图 -->
+        <g v-if="showEagleEye" class="eagle-eye" transform="translate(820,390)">
+          <rect x="-8" y="-8" :width="eagleSize + 16" :height="eagleSize + 16" rx="8" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5" opacity="0.92" />
+          <!-- 小地图背景 -->
+          <rect :x="eaglePadding - 4" :y="eaglePadding - 4" :width="eagleSize - eaglePadding * 2 + 8" :height="eagleSize - eaglePadding * 2 + 8" fill="#e2e8f0" rx="4" />
+          <!-- 小地图节点 -->
+          <circle
+            v-for="en in eagleNodes"
+            :key="en.id"
+            :cx="en.ex"
+            :cy="en.ey"
+            r="3"
+            :fill="en.color"
+            opacity="0.85"
+          />
+          <!-- 视口指示器 -->
+          <rect
+            :x="eaglePadding + eagleViewport.rx * (eagleSize - eaglePadding * 2)"
+            :y="eaglePadding + eagleViewport.ry * (eagleSize - eaglePadding * 2)"
+            :width="eagleViewport.rw * (eagleSize - eaglePadding * 2)"
+            :height="eagleViewport.rh * (eagleSize - eaglePadding * 2)"
+            fill="none"
+            stroke="#0f172a"
+            stroke-width="1.5"
+            rx="2"
+          />
+          <!-- 点击热区 -->
+          <rect
+            :x="eaglePadding"
+            :y="eaglePadding"
+            :width="eagleSize - eaglePadding * 2"
+            :height="eagleSize - eaglePadding * 2"
+            fill="transparent"
+            style="cursor: pointer"
+            @click="eagleClick"
+          />
+          <text :x="eagleSize / 2" :y="-14" text-anchor="middle" class="eagle-label">鹰眼</text>
+        </g>
       </svg>
 
       <div class="legend">
@@ -850,6 +1307,18 @@ onBeforeUnmount(() => {
             <el-input v-model="selectedFaction" placeholder="如：青云宗 / 中立" clearable @change="ElMessage.success('已保存势力')" />
           </el-form-item>
 
+          <el-form-item label="地形">
+            <el-select v-model="selectedTerrain" style="width:100%" @change="ElMessage.success('已保存地形')">
+              <el-option v-for="opt in terrainOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="气候">
+            <el-select v-model="selectedClimate" style="width:100%" @change="ElMessage.success('已保存气候')">
+              <el-option v-for="opt in climateOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+            </el-select>
+          </el-form-item>
+
           <el-form-item label="危险等级">
             <el-radio-group v-model="selectedDanger" @change="ElMessage.success('已保存危险等级')">
               <el-radio-button v-for="d in dangerOptions" :key="d" :value="d">{{ d }}</el-radio-button>
@@ -872,6 +1341,14 @@ onBeforeUnmount(() => {
 
           <el-form-item label="关联航线（输入其他地域名称，多个用中文顿号分隔）">
             <el-input v-model="selectedLinksText" type="textarea" :rows="2" placeholder="如：青云峰、天魔岭" @blur="ElMessage.success('已保存关联航线')" />
+          </el-form-item>
+
+          <el-form-item label="河流关联（格式：目标ID:河名，多个用换行分隔）">
+            <el-input v-model="selectedRiversText" type="textarea" :rows="2" placeholder="如：frontier:边境河" @blur="ElMessage.success('已保存河流')" />
+          </el-form-item>
+
+          <el-form-item label="道路关联（格式：目标ID:路名，多个用换行分隔）">
+            <el-input v-model="selectedRoadsText" type="textarea" :rows="2" placeholder="如：capital:御道" @blur="ElMessage.success('已保存道路')" />
           </el-form-item>
 
           <el-form-item label="地域边界点（格式：x,y;x,y;...）">
@@ -1130,6 +1607,30 @@ onBeforeUnmount(() => {
   height: 10px;
   border-radius: 50%;
   display: inline-block;
+}
+.route-label {
+  font-size: 9px;
+  fill: #1d6fa4;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgba(255,255,255,0.9);
+  stroke-width: 2.5px;
+}
+.climate-tag {
+  font-size: 9px;
+  fill: #475569;
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: rgba(255,255,255,0.88);
+  stroke-width: 2px;
+}
+.eagle-eye {
+  pointer-events: all;
+}
+.eagle-label {
+  font-size: 10px;
+  fill: #475569;
+  font-weight: 700;
 }
 @media (max-width: 1180px) {
   .map-layout {
