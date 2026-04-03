@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { InfoFilled } from '@element-plus/icons-vue'
 
@@ -52,7 +52,7 @@ const panTranslate = ref({ x: 0, y: 0 })  // 累积平移补偿
 // ===================== 标签自动避让 =====================
 const showAutoLabel = ref(true)
 
-// ===================== 河流/道路数据（来自节点扩展字段）=====================
+// ===================== 河流/道路数据(来自节点扩展字段)=====================
 const showRivers = ref(true)
 const showRoads = ref(true)
 const showClimate = ref(false)
@@ -308,7 +308,7 @@ function terrainSymbol(type, cx, cy, size = 18) {
   }
 }
 
-// ===================== 标签自动避让（力导向算法）=====================
+// ===================== 标签自动避让(力导向算法)=====================
 function autoLabelOffsets(nodes) {
   if (!showAutoLabel.value) return {}
   const offsets = {}
@@ -347,10 +347,10 @@ function autoLabelOffsets(nodes) {
   return offsets
 }
 
-// 注意：不再单独作为 computed，避免与 normalizedNodes 循环依赖
+// 注意:不再单独作为 computed,避免与 normalizedNodes 循环依赖
 // autoOffset 计算逻辑已内联到 normalizedNodes 中
 const autoOffsets = computed(() => {
-  // 仅作模板兼容引用，内部不再被 normalizedNodes 调用
+  // 仅作模板兼容引用,内部不再被 normalizedNodes 调用
   return autoLabelOffsets(normalizedNodes.value)
 })
 
@@ -467,7 +467,7 @@ function onKeyDown(e) {
 onMounted(() => window.addEventListener('keydown', onKeyDown))
 onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 
-// ===================== 节点操作统一入口（带历史记录）=====================
+// ===================== 节点操作统一入口(带历史记录)=====================
 function updateNodeField(nodeId, key, value) {
   if (!Array.isArray(props.mapList)) return
   snapshotMap()
@@ -507,16 +507,16 @@ const normalizedNodes = computed(() => {
     const danger = item.danger || '中'
     const links = Array.isArray(item.links) ? item.links : []
     const boundaryPoints = normalizeBoundaryPoints(item.boundaryPoints || item.boundary || item.border)
-    // 扩展字段：地形/气候
+    // 扩展字段:地形/气候
     const terrain = item.terrain || 'plain'
     const climate = item.climate || 'temperate'
-    // 河流关联（格式：[{targetId, label}]）
+    // 河流关联(格式:[{targetId, label}])
     const rivers = Array.isArray(item.rivers) ? item.rivers : []
     // 道路关联
     const roads = Array.isArray(item.roads) ? item.roads : []
 
     const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, terrain, climate, rivers, roads, rawIndex: index }
-    // 优先用用户手动偏移，否则用默认偏移（避让逻辑通过 terrainSymbols / showAutoLabel 开关控制）
+    // 优先用用户手动偏移,否则用默认偏移(避让逻辑通过 terrainSymbols / showAutoLabel 开关控制)
     const userDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : null
     const userDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : null
     const labelDx = userDx !== null ? userDx : defaultLabelDx(baseNode)
@@ -573,7 +573,7 @@ const terrainBlobs = computed(() => {
   }))
 })
 
-// 地形符号（山脉/森林等 SVG 图形）
+// 地形符号(山脉/森林等 SVG 图形)
 const terrainSymbols = computed(() => {
   if (!showTerrain.value) return []
   return normalizedNodes.value
@@ -771,12 +771,12 @@ const selectedLinksText = computed({
     if (!selectedNode.value) return ''
     return (selectedNode.value.links || [])
       .map((token) => resolveNodeByLink(token)?.name || token)
-      .join('，')
+      .join(',')
   },
   set: (v) => {
     if (!selectedNode.value) return
     const tokens = String(v || '')
-      .split(/[，,;；、\s]+/)
+      .split(/[,,;;、\s]+/)
       .map((t) => t.trim())
       .filter(Boolean)
       .map((t) => resolveNodeByLink(t)?.id || t)
@@ -784,7 +784,7 @@ const selectedLinksText = computed({
   }
 })
 
-// 河流文本（格式：targetId:河名，多行）
+// 河流文本(格式:targetId:河名,多行)
 const selectedRiversText = computed({
   get: () => {
     if (!selectedNode.value) return ''
@@ -804,7 +804,7 @@ const selectedRiversText = computed({
   }
 })
 
-// 道路文本（格式：targetId:路名，多行）
+// 道路文本(格式:targetId:路名,多行)
 const selectedRoadsText = computed({
   get: () => {
     if (!selectedNode.value) return ''
@@ -937,6 +937,74 @@ function stopDrag() {
   window.removeEventListener('mouseup', stopDrag)
 }
 
+// 双击 SVG 空白处添加新节点
+function onSvgDoubleClick(e) {
+  if (!editMode.value) return
+  if (!Array.isArray(props.mapList)) return
+  const p = toSvgPoint(e)
+  if (!p) return
+  // 检查是否点在了已有节点附近
+  const tooClose = normalizedNodes.value.some((n) => {
+    const dx = n.x - p.x, dy = n.y - p.y
+    return Math.sqrt(dx * dx + dy * dy) < 40
+  })
+  if (tooClose) {
+    ElMessage.warning('此处已有节点,请选择空白区域')
+    return
+  }
+  snapshotMap()
+  const id = `node-${Date.now()}`
+  const name = `新地域${normalizedNodes.value.length + 1}`
+  const newNode = {
+    id,
+    name,
+    x: to1(clampX(p.x)),
+    y: to1(clampY(p.y)),
+    type: 'city',
+    faction: '中立',
+    danger: '中',
+    terrain: 'plain',
+    climate: 'temperate',
+    level: 2,
+    description: '新地域描述',
+    links: [],
+    rivers: [],
+    roads: []
+  }
+  props.mapList.push(newNode)
+  nextTick(() => selectNode(id))
+  ElMessage.success(`已添加地域:${name}`)
+}
+
+// 添加节点函数(供外部调用或按钮触发)
+function addNode(options = {}) {
+  if (!Array.isArray(props.mapList)) return
+  snapshotMap()
+  const id = `node-${Date.now()}`
+  const name = options.name || `新地域${normalizedNodes.value.length + 1}`
+  const x = options.x ?? to1(100 + Math.random() * 800)
+  const y = options.y ?? to1(100 + Math.random() * 320)
+  const newNode = {
+    id,
+    name,
+    x,
+    y,
+    type: options.type || 'city',
+    faction: options.faction || '中立',
+    danger: options.danger || '中',
+    terrain: options.terrain || 'plain',
+    climate: options.climate || 'temperate',
+    level: options.level || 2,
+    description: options.description || '地域描述',
+    links: options.links || [],
+    rivers: options.rivers || [],
+    roads: options.roads || []
+  }
+  props.mapList.push(newNode)
+  nextTick(() => selectNode(id))
+  return id
+}
+
 function nudgeNode(dx, dy) {
   if (!selectedNode.value) return
   updateNodePosition(
@@ -993,7 +1061,7 @@ onBeforeUnmount(() => {
     <div class="canvas-panel">
       <div class="toolbar">
         <div class="left">
-          <el-tag type="info">星图沙盘（拟真模式）</el-tag>
+          <el-tag type="info">星图沙盘(拟真模式)</el-tag>
           <el-switch v-model="showTerrain" inline-prompt active-text="地形" inactive-text="地形" />
           <el-switch v-model="showGrid" inline-prompt active-text="坐标" inactive-text="坐标" />
           <el-switch v-model="showBorders" inline-prompt active-text="边界" inactive-text="边界" />
@@ -1007,6 +1075,9 @@ onBeforeUnmount(() => {
           <el-switch v-model="showEagleEye" inline-prompt active-text="鹰眼" inactive-text="鹰眼" />
         </div>
         <div class="right">
+          <el-button size="small" type="primary" plain @click="addNode()" title="在地图空白区域添加新节点">
+            + 添加节点
+          </el-button>
           <el-button size="small" @click="undo" :disabled="!undoStack.length" title="撤销 Ctrl+Z">↩</el-button>
           <el-button size="small" @click="redo" :disabled="!redoStack.length" title="重做 Ctrl+Y">↪</el-button>
           <el-button size="small" @click="zoomOut">-</el-button>
@@ -1016,10 +1087,18 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="editMode" class="edit-tip">已开启精调：可拖拽地标，也可直接拖拽地名；完成后请点击页面右上角“保存当前编辑”。</div>
+      <div v-if="editMode" class="edit-tip">已开启精调：可拖拽地标，也可直接拖拽地名；双击地图空白处可添加新节点；完成后请点击页面右上角"保存当前编辑"。</div>
 
-      <el-empty v-if="!normalizedNodes.length" description="暂无地图数据" />
-      <svg v-else ref="mapSvgRef" class="map-svg" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet">
+      <el-empty v-if="!normalizedNodes.length" description="暂无地图数据,请先切换到「构思」标签页生成" />
+      <svg
+        v-else
+        ref="mapSvgRef"
+        class="map-svg"
+        :viewBox="viewBox"
+        preserveAspectRatio="xMidYMid meet"
+        @dblclick="onSvgDoubleClick"
+        :class="{ 'edit-cursor': editMode }"
+      >
         <defs>
           <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#cde2f2" />
@@ -1308,7 +1387,7 @@ onBeforeUnmount(() => {
           </el-form-item>
 
           <el-form-item label="所属势力">
-            <el-input v-model="selectedFaction" placeholder="如：青云宗 / 中立" clearable @change="ElMessage.success('已保存势力')" />
+            <el-input v-model="selectedFaction" placeholder="如:青云宗 / 中立" clearable @change="ElMessage.success('已保存势力')" />
           </el-form-item>
 
           <el-form-item label="地形">
@@ -1343,19 +1422,19 @@ onBeforeUnmount(() => {
             </div>
           </el-form-item>
 
-          <el-form-item label="关联航线（输入其他地域名称，多个用中文顿号分隔）">
-            <el-input v-model="selectedLinksText" type="textarea" :rows="2" placeholder="如：青云峰、天魔岭" @blur="ElMessage.success('已保存关联航线')" />
+          <el-form-item label="关联航线(输入其他地域名称,多个用中文顿号分隔)">
+            <el-input v-model="selectedLinksText" type="textarea" :rows="2" placeholder="如:青云峰、天魔岭" @blur="ElMessage.success('已保存关联航线')" />
           </el-form-item>
 
-          <el-form-item label="河流关联（格式：目标ID:河名，多个用换行分隔）">
-            <el-input v-model="selectedRiversText" type="textarea" :rows="2" placeholder="如：frontier:边境河" @blur="ElMessage.success('已保存河流')" />
+          <el-form-item label="河流关联(格式:目标ID:河名,多个用换行分隔)">
+            <el-input v-model="selectedRiversText" type="textarea" :rows="2" placeholder="如:frontier:边境河" @blur="ElMessage.success('已保存河流')" />
           </el-form-item>
 
-          <el-form-item label="道路关联（格式：目标ID:路名，多个用换行分隔）">
-            <el-input v-model="selectedRoadsText" type="textarea" :rows="2" placeholder="如：capital:御道" @blur="ElMessage.success('已保存道路')" />
+          <el-form-item label="道路关联(格式:目标ID:路名,多个用换行分隔)">
+            <el-input v-model="selectedRoadsText" type="textarea" :rows="2" placeholder="如:capital:御道" @blur="ElMessage.success('已保存道路')" />
           </el-form-item>
 
-          <el-form-item label="地域边界点（格式：x,y;x,y;...）">
+          <el-form-item label="地域边界点(格式:x,y;x,y;...)">
             <el-input v-model="selectedBoundaryText" type="textarea" :rows="2" placeholder="120,180;220,210;..." @blur="ElMessage.success('已保存边界点')" />
           </el-form-item>
 
@@ -1366,13 +1445,13 @@ onBeforeUnmount(() => {
 
         <div class="edit-tip-inline">
           <el-icon><InfoFilled /></el-icon>
-          提示：修改后会实时同步到地图画布，点右上角「保存当前编辑」后生效。
+          提示:修改后会实时同步到地图画布,点右上角「保存当前编辑」后生效。
         </div>
       </el-card>
 
       <el-card shadow="never" style="margin-top: 12px">
         <template #header>
-          <span>地名索引（共 {{ normalizedNodes.length }} 个）</span>
+          <span>地名索引(共 {{ normalizedNodes.length }} 个)</span>
         </template>
         <el-scrollbar max-height="360px">
           <div
@@ -1441,6 +1520,7 @@ onBeforeUnmount(() => {
 .node-group { cursor: pointer; }
 .grab { cursor: grab; }
 .grabbing { cursor: grabbing; }
+.edit-cursor { cursor: crosshair; }
 .label {
   font-size: 13px;
   font-weight: 600;
