@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,8 +52,17 @@ public class ChatService {
                 历史微调上下文：%s
                 用户指令：%s
 
-                请返回JSON对象，包含字段：assistantReply(string), patch(object)
-                patch仅包含需要改动的模块。
+                请严格返回 JSON 对象，格式必须为：
+                {
+                  "assistantReply": "简短说明",
+                  "patch": { ...仅包含要修改的字段... }
+                }
+
+                约束：
+                - 只允许改动和小说构思相关字段（如 world/characters/relations/map/inspirations/mainLine/factions/foreshadows 等）
+                - patch 必须是对象，禁止返回 null、字符串、数组
+                - 如无可改动内容，patch 返回 {} 并在 assistantReply 说明原因
+                - 不要输出 markdown，不要加代码块
                 """.formatted(conceive.getAiResultJson(), context, message);
 
         String aiJson = kimClientService.chat(List.of(
@@ -67,11 +77,17 @@ public class ChatService {
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) rawMap;
             Object replyObj = map.get("assistantReply");
+            if (replyObj == null || String.valueOf(replyObj).isBlank()) {
+                replyObj = map.get("reply");
+            }
+            if (replyObj == null || String.valueOf(replyObj).isBlank()) {
+                replyObj = map.get("fieldReply");
+            }
             reply = replyObj == null ? "已生成微调建议" : String.valueOf(replyObj);
-            patch = map.containsKey("patch") ? map.get("patch") : map;
+            patch = resolvePatch(map);
         } else {
             reply = "已生成微调建议";
-            patch = parsed;
+            patch = new LinkedHashMap<>();
         }
 
         AiChatRecord record = new AiChatRecord();
@@ -89,6 +105,40 @@ public class ChatService {
         redisSupportService.saveContext(ctxKey, context, Duration.ofHours(2));
 
         return new ChatSendResponse(reply, patch);
+    }
+
+    private Object resolvePatch(Map<String, Object> map) {
+        Object patchCandidate = map.get("patch");
+        if (isMeaningfulPatch(patchCandidate)) {
+            return patchCandidate;
+        }
+
+        Map<String, Object> fallback = new LinkedHashMap<>(map);
+        fallback.remove("assistantReply");
+        fallback.remove("reply");
+        fallback.remove("fieldReply");
+        fallback.remove("patch");
+
+        if (!fallback.isEmpty()) {
+            return fallback;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    private boolean isMeaningfulPatch(Object patch) {
+        if (patch == null) {
+            return false;
+        }
+        if (patch instanceof Map<?, ?> mapPatch) {
+            return !mapPatch.isEmpty();
+        }
+        if (patch instanceof List<?> listPatch) {
+            return !listPatch.isEmpty();
+        }
+        if (patch instanceof String text) {
+            return !text.isBlank();
+        }
+        return true;
     }
 
     public List<AiChatRecord> records(Long userId, Long conceiveId) {
