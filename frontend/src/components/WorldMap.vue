@@ -514,8 +514,10 @@ const normalizedNodes = computed(() => {
     const rivers = Array.isArray(item.rivers) ? item.rivers : []
     // 道路关联
     const roads = Array.isArray(item.roads) ? item.roads : []
+    // 威力范四（群域蓍四，默认1.0，值越大势力圈越大）
+    const range = Number.isFinite(Number(item.range)) ? Math.max(0.5, Math.min(3, Number(item.range))) : 1.0
 
-    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, terrain, climate, rivers, roads, rawIndex: index }
+    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, terrain, climate, rivers, roads, range, rawIndex: index }
     // 优先用用户手动偏移,否则用默认偏移(避让逻辑通过 terrainSymbols / showAutoLabel 开关控制)
     const userDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : null
     const userDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : null
@@ -611,11 +613,14 @@ const factionBoundaries = computed(() => {
       node.boundaryPoints.forEach((p) => addPoint(p.x, p.y))
     })
 
+    // 取节点 range 平均值作为势力圈扩张系数
+    const avgRange = nodes.reduce((sum, n) => sum + (n.range || 1.0), 0) / nodes.length
+
     const stroke = factionColor(faction)
     const fill = hexToRgba(stroke, 0.09)
 
     if (points.length >= 3) {
-      const hull = expandPolygon(convexHull(points), 1.15)
+      const hull = expandPolygon(convexHull(points), 1.0 + (avgRange - 1.0) * 0.4)
       const center = centroid(hull)
       boundaries.push({
         faction,
@@ -629,14 +634,16 @@ const factionBoundaries = computed(() => {
     }
 
     if (points.length === 2) {
+      const midX = (points[0].x + points[1].x) / 2
+      const midY = (points[0].y + points[1].y) / 2
+      const radius = Math.round(58 * avgRange)
       boundaries.push({
         faction,
-        kind: 'line',
+        kind: 'circle',
         stroke,
         fill,
-        p1: points[0],
-        p2: points[1],
-        center: centroid(points)
+        center: { x: midX, y: midY },
+        radius
       })
       return
     }
@@ -648,7 +655,7 @@ const factionBoundaries = computed(() => {
         stroke,
         fill,
         center: points[0],
-        radius: 58
+        radius: Math.round(58 * avgRange)
       })
     }
   })
@@ -755,6 +762,14 @@ const selectedDanger = computed({
     if (!selectedNode.value) return
     const val = ['低', '中', '高'].includes(v) ? v : '中'
     updateNodeField(selectedNode.value.id, 'danger', val)
+  }
+})
+
+const selectedRange = computed({
+  get: () => selectedNode.value?.range ?? 1.0,
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'range', Math.max(0.5, Math.min(3, Number(v))))
   }
 })
 
@@ -1406,6 +1421,13 @@ onBeforeUnmount(() => {
             <el-radio-group v-model="selectedDanger" @change="ElMessage.success('已保存危险等级')">
               <el-radio-button v-for="d in dangerOptions" :key="d" :value="d">{{ d }}</el-radio-button>
             </el-radio-group>
+          </el-form-item>
+
+          <el-form-item label="威力范四">
+            <div style="display:flex;align-items:center;gap:8px">
+              <el-slider v-model="selectedRange" :min="0.5" :max="3" :step="0.1" :show-tooltip="true" style="flex:1" @change="ElMessage.success('已保存威力范四')" />
+              <span style="min-width:40px;font-size:12px;color:#64748b">{{ selectedRange }}x</span>
+            </div>
           </el-form-item>
 
           <el-form-item label="地域坐标">
