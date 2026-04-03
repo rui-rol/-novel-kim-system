@@ -57,4 +57,13 @@ public class RedisSupportService {
             return new ArrayList<>(listFallback.getOrDefault(key, new ArrayList<>()));
         }
     }
+
+    public void deleteKey(String key) {
+        try {
+            redisTemplate.delete(key);
+        } catch (Exception ignored) {
+            // ignore
+        }
+        listFallback.remove(key);
+    }
 }

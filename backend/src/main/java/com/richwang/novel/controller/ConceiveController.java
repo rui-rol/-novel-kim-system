@@ -47,4 +47,10 @@ public class ConceiveController {
     public ApiResponse<ConceiveDetailVO> detail(@PathVariable Long id) {
         return ApiResponse.ok(conceiveService.detail(SecurityUtil.currentUserId(), id));
     }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@PathVariable Long id) {
+        conceiveService.delete(SecurityUtil.currentUserId(), id);
+        return ApiResponse.ok("删除成功", null);
+    }
 }

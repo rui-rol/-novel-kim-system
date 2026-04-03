@@ -17,20 +17,53 @@ const activeTab = ref('outline')
 const version = ref(1)
 const meta = ref({})
 const aiResult = ref({
+  assistantReply: '',
+  coreHook: '',
+  coreConflict: '',
   outline: [],
   world: '',
+  mainLine: [],
   characters: [],
+  factions: [],
   relations: [],
+  foreshadows: [],
   map: [],
   inspirations: []
 })
 
 const outlineText = computed({
   get: () => (aiResult.value.outline || []).join('\n'),
-  set: (v) => { aiResult.value.outline = v.split('\n').map(s => s.trim()).filter(Boolean) }
+  set: (v) => { aiResult.value.outline = v.split('\n').map((s) => s.trim()).filter(Boolean) }
 })
 
-// 加载构思详情并把后端 JSON 规范化成前端可编辑结构。
+const toStringArray = (value) => {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => String(item || '').trim()).filter(Boolean)
+}
+
+const toObjectArray = (value) => (Array.isArray(value) ? value : [])
+
+const normalizeResult = (source) => {
+  let obj = source
+  if (typeof source === 'string') {
+    try { obj = JSON.parse(source) } catch { obj = { raw: source } }
+  }
+  return {
+    assistantReply: obj.assistantReply || obj.fieldReply || obj.reply || '',
+    coreHook: obj.coreHook || '',
+    coreConflict: obj.coreConflict || '',
+    outline: toStringArray(obj.outline),
+    world: obj.world || '',
+    mainLine: toObjectArray(obj.mainLine),
+    characters: toObjectArray(obj.characters),
+    factions: toObjectArray(obj.factions),
+    relations: toObjectArray(obj.relations),
+    foreshadows: toObjectArray(obj.foreshadows),
+    map: toObjectArray(obj.map),
+    inspirations: toStringArray(obj.inspirations)
+  }
+}
+
 const load = async () => {
   loading.value = true
   try {
@@ -38,35 +71,11 @@ const load = async () => {
     meta.value = data
     version.value = data.updateVersion || 1
     aiResult.value = normalizeResult(data.aiResultJson)
-  } catch (e) {
-    // 常见原因：直接访问了不属于当前账号的构思ID（403）或记录不存在（404）
+  } catch {
     ElMessage.warning('该构思无法访问，可能不属于当前账号或已被删除，已为你跳转到历史列表')
     router.push('/conceive/history')
   } finally {
     loading.value = false
-  }
-}
-
-// 兼容后端返回 string/object 两种格式，统一字段兜底。
-const normalizeResult = (source) => {
-  let obj = source
-  if (typeof source === 'string') {
-    try { obj = JSON.parse(source) } catch { obj = { raw: source } }
-  }
-
-  const assistantReply = obj.assistantReply || obj.fieldReply || obj.reply || ''
-  const outline = Array.isArray(obj.outline)
-    ? obj.outline
-    : (typeof obj.outline === 'string' ? obj.outline.split('\n').map(s => s.trim()).filter(Boolean) : [])
-
-  return {
-    assistantReply,
-    outline,
-    world: obj.world || '',
-    characters: Array.isArray(obj.characters) ? obj.characters : [],
-    relations: Array.isArray(obj.relations) ? obj.relations : [],
-    map: Array.isArray(obj.map) ? obj.map : [],
-    inspirations: Array.isArray(obj.inspirations) ? obj.inspirations : []
   }
 }
 
@@ -78,6 +87,10 @@ const save = async () => {
 const onSynced = (merged) => {
   aiResult.value = normalizeResult(merged)
   version.value += 1
+}
+
+const removeRow = (listName, index) => {
+  aiResult.value[listName].splice(index, 1)
 }
 
 onMounted(load)
@@ -109,6 +122,8 @@ onMounted(load)
 
       <el-tabs v-model="activeTab">
         <el-tab-pane label="大纲" name="outline">
+          <el-input v-model="aiResult.coreHook" placeholder="一句话卖点（核心钩子）" style="margin-bottom: 10px" />
+          <el-input v-model="aiResult.coreConflict" placeholder="核心冲突" style="margin-bottom: 10px" />
           <outline-chart :outline="aiResult.outline" />
           <el-input v-model="outlineText" type="textarea" :rows="8" style="margin-top: 12px" />
         </el-tab-pane>
@@ -117,25 +132,55 @@ onMounted(load)
           <el-input v-model="aiResult.world" type="textarea" :rows="12" />
         </el-tab-pane>
 
+        <el-tab-pane label="主线" name="mainline">
+          <el-button type="primary" plain size="small" @click="aiResult.mainLine.push({ phase:'', goal:'', obstacle:'', payoff:'' })">新增阶段</el-button>
+          <el-table :data="aiResult.mainLine" border style="margin-top:8px">
+            <el-table-column label="阶段" width="120"><template #default="{ row }"><el-input v-model="row.phase" /></template></el-table-column>
+            <el-table-column label="目标"><template #default="{ row }"><el-input v-model="row.goal" /></template></el-table-column>
+            <el-table-column label="阻碍"><template #default="{ row }"><el-input v-model="row.obstacle" /></template></el-table-column>
+            <el-table-column label="阶段回报"><template #default="{ row }"><el-input v-model="row.payoff" /></template></el-table-column>
+            <el-table-column label="操作" width="90"><template #default="{ $index }"><el-button type="danger" link @click="removeRow('mainLine', $index)">删除</el-button></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
         <el-tab-pane label="人物" name="characters">
           <el-button type="primary" plain size="small" @click="aiResult.characters.push({ name:'', goal:'' })">新增人物</el-button>
           <el-table :data="aiResult.characters" border style="margin-top:8px">
-            <el-table-column label="姓名">
-              <template #default="{ row }"><el-input v-model="row.name" /></template>
-            </el-table-column>
-            <el-table-column label="目标">
-              <template #default="{ row }"><el-input v-model="row.goal" /></template>
-            </el-table-column>
+            <el-table-column label="姓名"><template #default="{ row }"><el-input v-model="row.name" /></template></el-table-column>
+            <el-table-column label="目标"><template #default="{ row }"><el-input v-model="row.goal" /></template></el-table-column>
+            <el-table-column label="操作" width="90"><template #default="{ $index }"><el-button type="danger" link @click="removeRow('characters', $index)">删除</el-button></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="势力" name="factions">
+          <el-button type="primary" plain size="small" @click="aiResult.factions.push({ name:'', stance:'', goal:'' })">新增势力</el-button>
+          <el-table :data="aiResult.factions" border style="margin-top:8px">
+            <el-table-column label="势力名" width="180"><template #default="{ row }"><el-input v-model="row.name" /></template></el-table-column>
+            <el-table-column label="立场"><template #default="{ row }"><el-input v-model="row.stance" /></template></el-table-column>
+            <el-table-column label="目标"><template #default="{ row }"><el-input v-model="row.goal" /></template></el-table-column>
+            <el-table-column label="操作" width="90"><template #default="{ $index }"><el-button type="danger" link @click="removeRow('factions', $index)">删除</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
         <el-tab-pane label="关系网" name="relations">
           <relation-graph :relations="aiResult.relations" />
           <el-divider />
-          <el-table :data="aiResult.relations" border>
-            <el-table-column prop="source" label="人物A" />
-            <el-table-column prop="target" label="人物B" />
-            <el-table-column prop="label" label="关系" />
+          <el-button type="primary" plain size="small" @click="aiResult.relations.push({ source:'', target:'', label:'' })">新增关系</el-button>
+          <el-table :data="aiResult.relations" border style="margin-top:8px">
+            <el-table-column label="人物A"><template #default="{ row }"><el-input v-model="row.source" /></template></el-table-column>
+            <el-table-column label="人物B"><template #default="{ row }"><el-input v-model="row.target" /></template></el-table-column>
+            <el-table-column label="关系"><template #default="{ row }"><el-input v-model="row.label" /></template></el-table-column>
+            <el-table-column label="操作" width="90"><template #default="{ $index }"><el-button type="danger" link @click="removeRow('relations', $index)">删除</el-button></template></el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="伏笔" name="foreshadows">
+          <el-button type="primary" plain size="small" @click="aiResult.foreshadows.push({ setup:'', payoff:'', timing:'' })">新增伏笔</el-button>
+          <el-table :data="aiResult.foreshadows" border style="margin-top:8px">
+            <el-table-column label="埋设点"><template #default="{ row }"><el-input v-model="row.setup" /></template></el-table-column>
+            <el-table-column label="回收点"><template #default="{ row }"><el-input v-model="row.payoff" /></template></el-table-column>
+            <el-table-column label="时机" width="160"><template #default="{ row }"><el-input v-model="row.timing" /></template></el-table-column>
+            <el-table-column label="操作" width="90"><template #default="{ $index }"><el-button type="danger" link @click="removeRow('foreshadows', $index)">删除</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -144,7 +189,13 @@ onMounted(load)
         </el-tab-pane>
 
         <el-tab-pane label="灵感" name="inspirations">
-          <el-tag v-for="(tag,i) in aiResult.inspirations" :key="i" style="margin-right:8px">{{ tag }}</el-tag>
+          <el-tag
+            v-for="(tag, i) in aiResult.inspirations"
+            :key="i"
+            closable
+            style="margin-right:8px"
+            @close="removeRow('inspirations', i)"
+          >{{ tag }}</el-tag>
           <el-input
             style="margin-top:12px"
             placeholder="按回车新增灵感标签"

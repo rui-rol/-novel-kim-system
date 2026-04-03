@@ -7,7 +7,13 @@ import com.richwang.novel.common.BusinessException;
 import com.richwang.novel.dto.conceive.ConceiveDetailVO;
 import com.richwang.novel.dto.conceive.ConceiveGenerateRequest;
 import com.richwang.novel.dto.conceive.ConceiveHistoryItemVO;
+import com.richwang.novel.entity.AiChatRecord;
+import com.richwang.novel.entity.NovelChapter;
+import com.richwang.novel.entity.NovelCharacterStatus;
 import com.richwang.novel.entity.NovelConceive;
+import com.richwang.novel.mapper.AiChatRecordMapper;
+import com.richwang.novel.mapper.NovelChapterMapper;
+import com.richwang.novel.mapper.NovelCharacterStatusMapper;
 import com.richwang.novel.mapper.NovelConceiveMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -27,6 +33,9 @@ import java.util.Map;
 public class ConceiveService {
 
     private final NovelConceiveMapper conceiveMapper;
+    private final NovelChapterMapper chapterMapper;
+    private final NovelCharacterStatusMapper characterStatusMapper;
+    private final AiChatRecordMapper aiChatRecordMapper;
     private final KimClientService kimClientService;
     private final RedisSupportService redisSupportService;
     private final ObjectMapper objectMapper;
@@ -43,10 +52,15 @@ public class ConceiveService {
         String prompt = """
                 你是小说策划助手。请根据输入生成小说构思，必须严格返回JSON对象，字段包含：
                 assistantReply,
+                coreHook(string),
+                coreConflict(string),
                 outline(array),
                 world(string),
+                mainLine(array{phase,goal,obstacle,payoff}),
                 characters(array{name,goal}),
+                factions(array{name,stance,goal}),
                 relations(array{source,target,label}),
+                foreshadows(array{setup,payoff,timing}),
                 map(array{id,name,x,y,type,faction,danger,description,links}),
                 inspirations(array)
 
@@ -54,6 +68,8 @@ public class ConceiveService {
                 - x范围建议 80~920，y范围建议 80~460（用于前端可视化坐标）
                 - links 为当前节点连接的其他节点 id 数组
                 - type 参考值：capital/city/fortress/wild/ruin/port
+
+                mainLine 要求体现三幕推进；foreshadows 至少给 3 组伏笔。
 
                 输入：题材=%s；梗概=%s；风格=%s；结局=%s
                 """.formatted(request.getTheme(), request.getContent(), request.getStyle(), request.getEndingType());
@@ -100,6 +116,15 @@ public class ConceiveService {
             throw new BusinessException("保存失败：JSON格式错误");
         }
         conceiveMapper.updateById(conceive);
+    }
+
+    public void delete(Long userId, Long id) {
+        NovelConceive conceive = checkOwner(userId, id);
+        chapterMapper.delete(new LambdaQueryWrapper<NovelChapter>().eq(NovelChapter::getConceiveId, id));
+        characterStatusMapper.delete(new LambdaQueryWrapper<NovelCharacterStatus>().eq(NovelCharacterStatus::getConceiveId, id));
+        aiChatRecordMapper.delete(new LambdaQueryWrapper<AiChatRecord>().eq(AiChatRecord::getConceiveId, id));
+        conceiveMapper.deleteById(conceive.getId());
+        redisSupportService.deleteKey("kim:chat:ctx:" + id);
     }
 
     public List<ConceiveHistoryItemVO> history(Long userId) {
@@ -166,6 +191,18 @@ public class ConceiveService {
         }
         result.put("assistantReply", assistantReply);
 
+        String coreHook = asText(raw.get("coreHook"));
+        if (coreHook.isBlank()) {
+            coreHook = request.getTheme() + "题材下，主角被迫直面一场无法回避的命运选择。";
+        }
+        result.put("coreHook", coreHook);
+
+        String coreConflict = asText(raw.get("coreConflict"));
+        if (coreConflict.isBlank()) {
+            coreConflict = "个人诉求与时代秩序发生正面冲突，且代价随推进不断升级。";
+        }
+        result.put("coreConflict", coreConflict);
+
         List<String> outline = toStringList(raw.get("outline"));
         if (outline.isEmpty()) {
             outline = List.of(
@@ -183,6 +220,16 @@ public class ConceiveService {
         }
         result.put("world", world);
 
+        List<Map<String, Object>> mainLine = toObjectList(raw.get("mainLine"));
+        if (mainLine.isEmpty()) {
+            mainLine = List.of(
+                    Map.of("phase", "第一幕", "goal", "建立主角动机与任务", "obstacle", "认知盲区与外部压制", "payoff", "主角被迫踏入主线战场"),
+                    Map.of("phase", "第二幕", "goal", "揭示真相碎片并升级冲突", "obstacle", "盟友立场摇摆与资源不足", "payoff", "主角做出高代价抉择"),
+                    Map.of("phase", "第三幕", "goal", "完成终局对抗并兑现主题", "obstacle", "反派底牌与内心创伤", "payoff", request.getEndingType() + "的终局收束")
+            );
+        }
+        result.put("mainLine", mainLine);
+
         List<Map<String, Object>> characters = toObjectList(raw.get("characters"));
         if (characters.isEmpty()) {
             characters = List.of(
@@ -191,11 +238,30 @@ public class ConceiveService {
         }
         result.put("characters", characters);
 
+        List<Map<String, Object>> factions = toObjectList(raw.get("factions"));
+        if (factions.isEmpty()) {
+            factions = List.of(
+                    Map.of("name", "守序同盟", "stance", "维持现有秩序", "goal", "阻止世界失控"),
+                    Map.of("name", "革新阵营", "stance", "打破旧规则", "goal", "夺取关键资源并重塑秩序")
+            );
+        }
+        result.put("factions", factions);
+
         List<Map<String, Object>> relations = toObjectList(raw.get("relations"));
         if (relations.isEmpty()) {
             relations = List.of(Map.of("source", "主角", "target", "关键搭档", "label", "合作中伴随冲突"));
         }
         result.put("relations", relations);
+
+        List<Map<String, Object>> foreshadows = toObjectList(raw.get("foreshadows"));
+        if (foreshadows.isEmpty()) {
+            foreshadows = List.of(
+                    Map.of("setup", "主角身上的旧伤在特定频率下会发热", "payoff", "旧伤实为定位信标", "timing", "中段反转"),
+                    Map.of("setup", "反派多次强调“秩序高于真相”", "payoff", "反派真实动机并非权力而是止损", "timing", "终局前"),
+                    Map.of("setup", "配角随身携带看似无用的破损地图", "payoff", "地图揭示最终入口", "timing", "终章")
+            );
+        }
+        result.put("foreshadows", foreshadows);
 
         List<Map<String, Object>> mapList = normalizeMapNodes(toObjectList(raw.get("map")));
         if (mapList.isEmpty()) {
