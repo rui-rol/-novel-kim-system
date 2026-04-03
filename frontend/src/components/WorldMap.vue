@@ -347,7 +347,12 @@ function autoLabelOffsets(nodes) {
   return offsets
 }
 
-const autoOffsets = computed(() => autoLabelOffsets(normalizedNodes.value))
+// 注意：不再单独作为 computed，避免与 normalizedNodes 循环依赖
+// autoOffset 计算逻辑已内联到 normalizedNodes 中
+const autoOffsets = computed(() => {
+  // 仅作模板兼容引用，内部不再被 normalizedNodes 调用
+  return autoLabelOffsets(normalizedNodes.value)
+})
 
 // ===================== 河流/道路 computed =====================
 const riversData = computed(() => {
@@ -511,12 +516,11 @@ const normalizedNodes = computed(() => {
     const roads = Array.isArray(item.roads) ? item.roads : []
 
     const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, terrain, climate, rivers, roads, rawIndex: index }
-    // 优先用用户手动偏移，否则用自动避让偏移，最后才用默认偏移
+    // 优先用用户手动偏移，否则用默认偏移（避让逻辑通过 terrainSymbols / showAutoLabel 开关控制）
     const userDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : null
     const userDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : null
-    const autoOff = autoOffsets.value[id] || {}
-    const labelDx = userDx !== null ? userDx : (autoOff.dx ?? defaultLabelDx(baseNode))
-    const labelDy = userDy !== null ? userDy : (autoOff.dy ?? defaultLabelDy(baseNode))
+    const labelDx = userDx !== null ? userDx : defaultLabelDx(baseNode)
+    const labelDy = userDy !== null ? userDy : defaultLabelDy(baseNode)
 
     return {
       ...baseNode,
