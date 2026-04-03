@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { InfoFilled } from '@element-plus/icons-vue'
 
 const props = defineProps({
   mapList: { type: Array, default: () => [] }
@@ -63,6 +65,17 @@ const dangerTagType = {
   中: 'warning',
   高: 'danger'
 }
+
+const regionTypeOptions = [
+  { value: 'capital', label: '都城' },
+  { value: 'city', label: '城市' },
+  { value: 'fortress', label: '要塞' },
+  { value: 'wild', label: '荒野' },
+  { value: 'ruin', label: '遗迹' },
+  { value: 'port', label: '港口' }
+]
+
+const dangerOptions = ['低', '中', '高']
 
 const legendEntries = computed(() => Object.entries(typeMeta))
 
@@ -210,13 +223,21 @@ const nodeMap = computed(() => {
   return m
 })
 
+const resolveNodeByLink = (linkToken) => {
+  const token = String(linkToken || '').trim()
+  if (!token) return null
+  const byId = nodeMap.value.get(token)
+  if (byId) return byId
+  return normalizedNodes.value.find((n) => n.name === token) || null
+}
+
 const edges = computed(() => {
   if (!showLinks.value) return []
   const edgeSet = new Set()
   const edgeList = []
   normalizedNodes.value.forEach((node) => {
-    ;(node.links || []).forEach((targetId) => {
-      const target = nodeMap.value.get(targetId)
+    ;(node.links || []).forEach((token) => {
+      const target = resolveNodeByLink(token)
       if (!target) return
       const key = [node.id, target.id].sort().join('::')
       if (edgeSet.has(key)) return
@@ -363,6 +384,78 @@ const selectedLabelDy = computed({
   }
 })
 
+const selectedName = computed({
+  get: () => selectedNode.value?.name || '',
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'name', String(v || '').trim() || '未命名地域')
+  }
+})
+
+const selectedType = computed({
+  get: () => selectedNode.value?.type || 'city',
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'type', normalizeType(v))
+  }
+})
+
+const selectedFaction = computed({
+  get: () => selectedNode.value?.faction || '中立',
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'faction', String(v || '').trim() || '中立')
+  }
+})
+
+const selectedDanger = computed({
+  get: () => selectedNode.value?.danger || '中',
+  set: (v) => {
+    if (!selectedNode.value) return
+    const val = ['低', '中', '高'].includes(v) ? v : '中'
+    updateNodeField(selectedNode.value.id, 'danger', val)
+  }
+})
+
+const selectedDescription = computed({
+  get: () => selectedNode.value?.description || '',
+  set: (v) => {
+    if (!selectedNode.value) return
+    updateNodeField(selectedNode.value.id, 'description', String(v || ''))
+  }
+})
+
+const selectedLinksText = computed({
+  get: () => {
+    if (!selectedNode.value) return ''
+    return (selectedNode.value.links || [])
+      .map((token) => resolveNodeByLink(token)?.name || token)
+      .join('，')
+  },
+  set: (v) => {
+    if (!selectedNode.value) return
+    const tokens = String(v || '')
+      .split(/[，,;；、\s]+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .map((t) => resolveNodeByLink(t)?.id || t)
+    updateNodeField(selectedNode.value.id, 'links', Array.from(new Set(tokens)))
+  }
+})
+
+const selectedBoundaryText = computed({
+  get: () => {
+    if (!selectedNode.value) return ''
+    const points = selectedNode.value.boundaryPoints || []
+    return points.map((p) => `${p.x},${p.y}`).join('; ')
+  },
+  set: (v) => {
+    if (!selectedNode.value) return
+    const points = normalizeBoundaryPoints(v)
+    updateNodeField(selectedNode.value.id, 'boundaryPoints', points)
+  }
+})
+
 const scaleDistance = computed(() => {
   const base = Math.round((180 / zoom.value) / 10) * 10
   return Math.max(20, base)
@@ -405,6 +498,14 @@ function updateNodePosition(nodeId, nextX, nextY) {
   const item = props.mapList[index]
   item.x = to1(clampX(nextX))
   item.y = to1(clampY(nextY))
+}
+
+function updateNodeField(nodeId, key, value) {
+  if (!Array.isArray(props.mapList)) return
+  const index = props.mapList.findIndex((item, idx) => getNodeId(item, idx) === nodeId)
+  if (index < 0) return
+  const item = props.mapList[index]
+  item[key] = value
 }
 
 function updateLabelOffset(nodeId, nextDx, nextDy) {
@@ -726,59 +827,72 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="side-panel">
-      <el-card v-if="selectedNode" shadow="never">
+      <el-card v-if="selectedNode" shadow="never" class="edit-card">
         <template #header>
-          <div class="side-title">{{ selectedNode.name }}</div>
+          <div class="edit-header">
+            <span class="edit-title">编辑地域</span>
+            <el-tag :color="nodeColor(selectedNode)" style="border:none;color:#fff" size="small">{{ selectedNode.typeLabel }}</el-tag>
+          </div>
         </template>
 
-        <div class="field"><b>方位定位：</b>{{ formatCoord(selectedNode) }}</div>
-        <div class="field"><b>地标类型：</b>{{ selectedNode.typeLabel }}</div>
-        <div class="field"><b>势力：</b>{{ selectedNode.faction }}</div>
-        <div class="field"><b>危险等级：</b><el-tag :type="dangerTagType[selectedNode.danger] || 'info'" size="small">{{ selectedNode.danger }}</el-tag></div>
-        <div class="field"><b>画布坐标：</b>{{ selectedNode.x }}, {{ selectedNode.y }}</div>
-        <div class="field"><b>边界状态：</b>{{ showBorders ? `已显示（${factionBoundaries.length} 组）` : '未显示' }}</div>
+        <el-form label-position="top" size="small" @submit.prevent>
+          <el-form-item label="地域名称">
+            <el-input v-model="selectedName" placeholder="请输入地域名称" clearable @change="ElMessage.success('已保存地域名称')" />
+          </el-form-item>
 
-        <el-divider style="margin: 12px 0" />
+          <el-form-item label="地域类型">
+            <el-select v-model="selectedType" style="width:100%" @change="ElMessage.success('已保存地域类型')">
+              <el-option v-for="opt in regionTypeOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+            </el-select>
+          </el-form-item>
 
-        <div class="field"><b>地标坐标精调：</b></div>
-        <div class="coord-editor">
-          <el-input-number v-model="selectedX" :min="MAP_MIN_X" :max="MAP_MAX_X" :step="1" size="small" controls-position="right" />
-          <el-input-number v-model="selectedY" :min="MAP_MIN_Y" :max="MAP_MAX_Y" :step="1" size="small" controls-position="right" />
+          <el-form-item label="所属势力">
+            <el-input v-model="selectedFaction" placeholder="如：青云宗 / 中立" clearable @change="ElMessage.success('已保存势力')" />
+          </el-form-item>
+
+          <el-form-item label="危险等级">
+            <el-radio-group v-model="selectedDanger" @change="ElMessage.success('已保存危险等级')">
+              <el-radio-button v-for="d in dangerOptions" :key="d" :value="d">{{ d }}</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+
+          <el-form-item label="地域坐标">
+            <div class="coord-editor">
+              <el-input-number v-model="selectedX" :min="MAP_MIN_X" :max="MAP_MAX_X" :step="1" controls-position="right" />
+              <el-input-number v-model="selectedY" :min="MAP_MIN_Y" :max="MAP_MAX_Y" :step="1" controls-position="right" />
+            </div>
+          </el-form-item>
+
+          <el-form-item label="地名显示偏移">
+            <div class="coord-editor">
+              <el-input-number v-model="selectedLabelDx" :min="LABEL_DX_MIN" :max="LABEL_DX_MAX" :step="1" controls-position="right" />
+              <el-input-number v-model="selectedLabelDy" :min="LABEL_DY_MIN" :max="LABEL_DY_MAX" :step="1" controls-position="right" />
+            </div>
+          </el-form-item>
+
+          <el-form-item label="关联航线（输入其他地域名称，多个用中文顿号分隔）">
+            <el-input v-model="selectedLinksText" type="textarea" :rows="2" placeholder="如：青云峰、天魔岭" @blur="ElMessage.success('已保存关联航线')" />
+          </el-form-item>
+
+          <el-form-item label="地域边界点（格式：x,y;x,y;...）">
+            <el-input v-model="selectedBoundaryText" type="textarea" :rows="2" placeholder="120,180;220,210;..." @blur="ElMessage.success('已保存边界点')" />
+          </el-form-item>
+
+          <el-form-item label="地域详情描述">
+            <el-input v-model="selectedDescription" type="textarea" :rows="3" placeholder="请输入该地域的详细描述..." @blur="ElMessage.success('已保存地域描述')" />
+          </el-form-item>
+        </el-form>
+
+        <div class="edit-tip-inline">
+          <el-icon><InfoFilled /></el-icon>
+          提示：修改后会实时同步到地图画布，点右上角「保存当前编辑」后生效。
         </div>
-
-        <div class="field" style="margin-top: 10px"><b>地名偏移精调：</b></div>
-        <div class="coord-editor">
-          <el-input-number v-model="selectedLabelDx" :min="LABEL_DX_MIN" :max="LABEL_DX_MAX" :step="1" size="small" controls-position="right" />
-          <el-input-number v-model="selectedLabelDy" :min="LABEL_DY_MIN" :max="LABEL_DY_MAX" :step="1" size="small" controls-position="right" />
-        </div>
-
-        <div class="nudge-wrap">
-          <el-select v-model="nudgeStep" size="small" style="width: 94px">
-            <el-option :value="1" label="步长 1" />
-            <el-option :value="5" label="步长 5" />
-            <el-option :value="10" label="步长 10" />
-          </el-select>
-          <div class="nudge-pad">
-            <el-button size="small" @click="nudgeNode(0, -1)">点↑</el-button>
-            <el-button size="small" @click="nudgeNode(-1, 0)">点←</el-button>
-            <el-button size="small" @click="nudgeNode(1, 0)">点→</el-button>
-            <el-button size="small" @click="nudgeNode(0, 1)">点↓</el-button>
-          </div>
-        </div>
-
-        <div class="nudge-wrap" style="margin-top: 6px">
-          <el-button size="small" @click="nudgeLabel(0, -1)">名↑</el-button>
-          <el-button size="small" @click="nudgeLabel(-1, 0)">名←</el-button>
-          <el-button size="small" @click="nudgeLabel(1, 0)">名→</el-button>
-          <el-button size="small" @click="nudgeLabel(0, 1)">名↓</el-button>
-          <el-button size="small" @click="resetLabelOffset">重置地名</el-button>
-        </div>
-
-        <div class="desc">{{ selectedNode.description }}</div>
       </el-card>
 
       <el-card shadow="never" style="margin-top: 12px">
-        <template #header>地名索引</template>
+        <template #header>
+          <span>地名索引（共 {{ normalizedNodes.length }} 个）</span>
+        </template>
         <el-scrollbar max-height="360px">
           <div
             v-for="node in normalizedNodes"
@@ -788,8 +902,8 @@ onBeforeUnmount(() => {
             @click="selectNode(node.id)"
           >
             <i :style="{ background: nodeColor(node) }"></i>
-            <span>{{ node.name }}</span>
-            <small>{{ formatCoord(node) }}</small>
+            <span class="node-name">{{ node.name }}</span>
+            <span class="node-faction">{{ node.faction }}</span>
           </div>
         </el-scrollbar>
       </el-card>
@@ -914,6 +1028,58 @@ onBeforeUnmount(() => {
 .side-panel .side-title {
   font-weight: 700;
   color: #0f172a;
+}
+.edit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.edit-title {
+  font-weight: 700;
+  color: #0f172a;
+  font-size: 14px;
+}
+.edit-card :deep(.el-card__header) {
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+.edit-card :deep(.el-form-item) {
+  margin-bottom: 10px;
+}
+.edit-card :deep(.el-form-item__label) {
+  font-size: 12px;
+  color: #475569;
+  font-weight: 600;
+  padding-bottom: 4px !important;
+}
+.edit-tip-inline {
+  margin-top: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: #64748b;
+  background: #f8fafc;
+  border-radius: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.5;
+}
+.edit-tip-inline .el-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.node-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.node-faction {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-left: 6px;
+  flex-shrink: 0;
 }
 .field {
   margin-bottom: 8px;
