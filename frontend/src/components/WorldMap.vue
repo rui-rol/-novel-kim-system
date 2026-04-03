@@ -21,6 +21,7 @@ const showLinks = ref(true)
 const showTerrain = ref(true)
 const showGrid = ref(true)
 const showLabels = ref(true)
+const showBorders = ref(true)
 const editMode = ref(false)
 const nudgeStep = ref(5)
 
@@ -84,6 +85,98 @@ function normalizeType(typeValue) {
   return 'city'
 }
 
+function normalizeBoundaryPoints(rawValue) {
+  if (!rawValue) return []
+
+  if (Array.isArray(rawValue)) {
+    return rawValue
+      .map((p) => ({ x: Number(p?.x), y: Number(p?.y) }))
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+      .map((p) => ({ x: to1(clampX(p.x)), y: to1(clampY(p.y)) }))
+  }
+
+  if (typeof rawValue === 'string') {
+    return rawValue
+      .split(/[;|]/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((pair) => {
+        const [x, y] = pair.split(',').map((n) => Number(n.trim()))
+        return { x, y }
+      })
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+      .map((p) => ({ x: to1(clampX(p.x)), y: to1(clampY(p.y)) }))
+  }
+
+  return []
+}
+
+function factionColor(name) {
+  const palette = ['#0ea5e9', '#f97316', '#a855f7', '#22c55e', '#ef4444', '#14b8a6', '#f59e0b']
+  const text = String(name || '中立')
+  let hash = 0
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) >>> 0
+  return text === '中立' ? '#64748b' : palette[hash % palette.length]
+}
+
+function hexToRgba(hex, alpha = 1) {
+  const value = hex.replace('#', '')
+  const full = value.length === 3 ? value.split('').map((v) => v + v).join('') : value
+  const int = Number.parseInt(full, 16)
+  const r = (int >> 16) & 255
+  const g = (int >> 8) & 255
+  const b = int & 255
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+function convexHull(points) {
+  if (points.length <= 1) return [...points]
+
+  const sorted = [...points].sort((a, b) => (a.x - b.x) || (a.y - b.y))
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+
+  const lower = []
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop()
+    lower.push(p)
+  }
+
+  const upper = []
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const p = sorted[i]
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop()
+    upper.push(p)
+  }
+
+  lower.pop()
+  upper.pop()
+  return lower.concat(upper)
+}
+
+function expandPolygon(points, factor = 1.12) {
+  if (!points.length) return []
+  const center = points.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 })
+  center.x /= points.length
+  center.y /= points.length
+
+  return points.map((p) => ({
+    x: to1(clampX(center.x + (p.x - center.x) * factor)),
+    y: to1(clampY(center.y + (p.y - center.y) * factor))
+  }))
+}
+
+function polygonPath(points) {
+  if (!points.length) return ''
+  const d = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
+  return `${d} Z`
+}
+
+function centroid(points) {
+  if (!points.length) return { x: 0, y: 0 }
+  const sum = points.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 })
+  return { x: sum.x / points.length, y: sum.y / points.length }
+}
+
 const normalizedNodes = computed(() => {
   return (props.mapList || []).map((item, index) => {
     const id = getNodeId(item, index)
@@ -96,8 +189,9 @@ const normalizedNodes = computed(() => {
     const faction = item.faction || '中立'
     const danger = item.danger || '中'
     const links = Array.isArray(item.links) ? item.links : []
+    const boundaryPoints = normalizeBoundaryPoints(item.boundaryPoints || item.boundary || item.border)
 
-    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, rawIndex: index }
+    const baseNode = { id, name, description, x, y, level, type, faction, danger, links, boundaryPoints, rawIndex: index }
     const labelDx = Number.isFinite(Number(item.labelDx)) ? Number(item.labelDx) : defaultLabelDx(baseNode)
     const labelDy = Number.isFinite(Number(item.labelDy)) ? Number(item.labelDy) : defaultLabelDy(baseNode)
 
@@ -142,6 +236,78 @@ const terrainBlobs = computed(() => {
     r: 84 + node.level * 18,
     color: typeMeta[node.type]?.color || '#64748b'
   }))
+})
+
+const factionBoundaries = computed(() => {
+  if (!showBorders.value) return []
+
+  const group = new Map()
+  normalizedNodes.value.forEach((node) => {
+    const key = node.faction || '中立'
+    if (!group.has(key)) group.set(key, [])
+    group.get(key).push(node)
+  })
+
+  const boundaries = []
+  group.forEach((nodes, faction) => {
+    const points = []
+    const seen = new Set()
+
+    const addPoint = (x, y) => {
+      const key = `${to1(x)}_${to1(y)}`
+      if (seen.has(key)) return
+      seen.add(key)
+      points.push({ x: to1(clampX(x)), y: to1(clampY(y)) })
+    }
+
+    nodes.forEach((node) => {
+      addPoint(node.x, node.y)
+      node.boundaryPoints.forEach((p) => addPoint(p.x, p.y))
+    })
+
+    const stroke = factionColor(faction)
+    const fill = hexToRgba(stroke, 0.09)
+
+    if (points.length >= 3) {
+      const hull = expandPolygon(convexHull(points), 1.15)
+      const center = centroid(hull)
+      boundaries.push({
+        faction,
+        kind: 'polygon',
+        stroke,
+        fill,
+        path: polygonPath(hull),
+        center
+      })
+      return
+    }
+
+    if (points.length === 2) {
+      boundaries.push({
+        faction,
+        kind: 'line',
+        stroke,
+        fill,
+        p1: points[0],
+        p2: points[1],
+        center: centroid(points)
+      })
+      return
+    }
+
+    if (points.length === 1) {
+      boundaries.push({
+        faction,
+        kind: 'circle',
+        stroke,
+        fill,
+        center: points[0],
+        radius: 58
+      })
+    }
+  })
+
+  return boundaries
 })
 
 const xTicks = computed(() => {
@@ -374,6 +540,7 @@ onBeforeUnmount(() => {
           <el-tag type="info">星图沙盘（拟真模式）</el-tag>
           <el-switch v-model="showTerrain" inline-prompt active-text="地形" inactive-text="地形" />
           <el-switch v-model="showGrid" inline-prompt active-text="坐标" inactive-text="坐标" />
+          <el-switch v-model="showBorders" inline-prompt active-text="边界" inactive-text="边界" />
           <el-switch v-model="showLinks" inline-prompt active-text="航线" inactive-text="航线" />
           <el-switch v-model="showLabels" inline-prompt active-text="地名" inactive-text="地名" />
           <el-switch v-model="editMode" inline-prompt active-text="精调" inactive-text="精调" />
@@ -439,6 +606,46 @@ onBeforeUnmount(() => {
         <text x="492" y="510" class="dir">南</text>
         <text x="968" y="266" class="dir">东</text>
         <text x="22" y="266" class="dir">西</text>
+
+        <g v-if="showBorders" class="boundary-layer">
+          <template v-for="item in factionBoundaries" :key="`boundary-${item.faction}`">
+            <path
+              v-if="item.kind === 'polygon'"
+              :d="item.path"
+              :fill="item.fill"
+              :stroke="item.stroke"
+              stroke-width="2.2"
+              stroke-dasharray="8 6"
+              stroke-linejoin="round"
+            />
+            <line
+              v-else-if="item.kind === 'line'"
+              :x1="item.p1.x"
+              :y1="item.p1.y"
+              :x2="item.p2.x"
+              :y2="item.p2.y"
+              :stroke="item.stroke"
+              stroke-width="2.2"
+              stroke-dasharray="8 6"
+            />
+            <circle
+              v-else-if="item.kind === 'circle'"
+              :cx="item.center.x"
+              :cy="item.center.y"
+              :r="item.radius"
+              :fill="item.fill"
+              :stroke="item.stroke"
+              stroke-width="2"
+              stroke-dasharray="8 6"
+            />
+            <text
+              :x="item.center.x"
+              :y="item.center.y - 8"
+              text-anchor="middle"
+              class="boundary-label"
+            >{{ item.faction }}势力边界</text>
+          </template>
+        </g>
 
         <g v-if="showLinks">
           <line
@@ -529,6 +736,7 @@ onBeforeUnmount(() => {
         <div class="field"><b>势力：</b>{{ selectedNode.faction }}</div>
         <div class="field"><b>危险等级：</b><el-tag :type="dangerTagType[selectedNode.danger] || 'info'" size="small">{{ selectedNode.danger }}</el-tag></div>
         <div class="field"><b>画布坐标：</b>{{ selectedNode.x }}, {{ selectedNode.y }}</div>
+        <div class="field"><b>边界状态：</b>{{ showBorders ? `已显示（${factionBoundaries.length} 组）` : '未显示' }}</div>
 
         <el-divider style="margin: 12px 0" />
 
@@ -652,6 +860,17 @@ onBeforeUnmount(() => {
   paint-order: stroke;
   stroke: rgba(255, 255, 255, 0.95);
   stroke-width: 2px;
+}
+.boundary-layer {
+  pointer-events: none;
+}
+.boundary-label {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #334155;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3px;
 }
 .tick {
   font-size: 10px;
